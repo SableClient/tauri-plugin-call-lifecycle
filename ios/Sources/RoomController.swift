@@ -91,6 +91,8 @@ final class RoomController: NSObject {
   /// local participant. Nil until the first such event arrives.
   private var localConnectionQuality: BridgeConnectionQuality? = nil
   private var localSpeaking = false
+  private var localEncryptionState: BridgeEncryptionState?
+  private var encryptionStates: [String: BridgeEncryptionState] = [:]
   private var attempt: UInt64 = 0
 
   // MARK: Remote video overlay state
@@ -168,7 +170,8 @@ final class RoomController: NSObject {
       lastError: lastError,
       localConnectionQuality: localConnectionQuality,
       subscriberBackends: subscriberRooms.keys.sorted(),
-      localSpeaking: localSpeaking)
+      localSpeaking: localSpeaking,
+      localEncryptionState: localEncryptionState)
   }
 
   /// Publishes the current snapshot on the active call's channel and bumps
@@ -234,6 +237,8 @@ final class RoomController: NSObject {
     participantCount = 0
     remoteParticipants = []
     localSpeaking = false
+    localEncryptionState = nil
+    encryptionStates = [:]
     removeOverlayViews()
     removeLocalOverlayView()
     connectionState = .connecting
@@ -1285,6 +1290,8 @@ final class RoomController: NSObject {
     lastError = nil
     localConnectionQuality = nil
     localSpeaking = false
+    localEncryptionState = nil
+    encryptionStates = [:]
     removeOverlayViews()
     removeLocalOverlayView()
     if #available(iOS 15.0, *) { stopPiP() }
@@ -1456,6 +1463,8 @@ final class RoomController: NSObject {
     lastError = nil
     localConnectionQuality = nil
     localSpeaking = false
+    localEncryptionState = nil
+    encryptionStates = [:]
     if endSystemCall, let callId {
       callKitController?.endCall(callId: callId, remoteEnded: false)
     }
@@ -1485,6 +1494,7 @@ final class RoomController: NSObject {
       remoteParticipants = projectCallParticipants()
       participantCount = remoteParticipants.count
       localSpeaking = room.localParticipant.isSpeaking
+      localEncryptionState = Self.encryptionState(of: room.localParticipant, in: encryptionStates)
     }
     emitSnapshotChanged()
   }
@@ -1503,6 +1513,8 @@ final class RoomController: NSObject {
     lastError = error
     localConnectionQuality = nil
     localSpeaking = false
+    localEncryptionState = nil
+    encryptionStates = [:]
     emitSnapshotChanged()
     invoke.reject(error.message, code: error.code.rawValue)
   }
@@ -1522,7 +1534,7 @@ final class RoomController: NSObject {
   /// remote-aware mute/subscription state. Sorted by identity so the snapshot
   /// is stable.
   nonisolated static func projectRemoteParticipants(
-    in room: Room
+    in room: Room, encryptionStates: [String: BridgeEncryptionState] = [:]
   ) -> [BridgeRemoteParticipant] {
     room.remoteParticipants
       .map { identity, participant in
@@ -1572,7 +1584,8 @@ final class RoomController: NSObject {
           screenShareAudio: screenShareAudio,
           microphone: microphone,
           connectionQuality: Self.connectionQualityWire(participant.connectionQuality),
-          speaking: participant.isSpeaking ? true : nil)
+          speaking: participant.isSpeaking ? true : nil,
+          encryptionState: Self.encryptionState(of: participant, in: encryptionStates))
       }
       .sorted { $0.identity < $1.identity }
   }
@@ -1910,6 +1923,37 @@ extension RoomController: RoomDelegate {
   }
 
   @objc nonisolated func room(
+    _ room: Room, trackPublication: TrackPublication, didUpdateE2EEState state: E2EEState
+  ) {
+    let sid = trackPublication.sid.stringValue
+    Task { @MainActor [weak self] in
+      guard let self, callRooms.contains(where: { $0 === room }) else { return }
+      encryptionStates[sid] = Self.encryptionState(state)
+      updateRemoteParticipants(from: room)
+    }
+  }
+
+  nonisolated static func encryptionState(_ state: E2EEState) -> BridgeEncryptionState? {
+    switch state {
+    case .new: return nil
+    case .ok, .key_ratcheted: return .ok
+    case .missing_key: return .missingKey
+    case .encryption_failed: return .encryptionFailed
+    case .decryption_failed: return .decryptionFailed
+    case .internal_error: return .internalError
+    @unknown default: return .internalError
+    }
+  }
+
+  nonisolated static func encryptionState(
+    of participant: Participant, in states: [String: BridgeEncryptionState]
+  ) -> BridgeEncryptionState? {
+    let published = participant.trackPublications.keys.map(\.stringValue).sorted()
+      .compactMap { states[$0] }
+    return published.first { $0 != .ok } ?? published.first
+  }
+
+  @objc nonisolated func room(
     _ room: Room, didUpdateSpeakingParticipants participants: [Participant]
   ) {
     Task { @MainActor [weak self] in
@@ -1984,6 +2028,8 @@ extension RoomController: RoomDelegate {
     lastError = BridgeError(.disconnected)
     localConnectionQuality = nil
     localSpeaking = false
+    localEncryptionState = nil
+    encryptionStates = [:]
     connectionState = .failed
     removeOverlayViews()
     removeLocalOverlayView()
@@ -2065,9 +2111,14 @@ extension RoomController: RoomDelegate {
     reconcileLocalOverlay(in: room)
     let projection = projectCallParticipants()
     let speaking = room.localParticipant.isSpeaking
-    guard force || projection != remoteParticipants || speaking != localSpeaking else { return }
+    let encryption = Self.encryptionState(of: room.localParticipant, in: encryptionStates)
+    guard
+      force || projection != remoteParticipants || speaking != localSpeaking
+        || encryption != localEncryptionState
+    else { return }
     remoteParticipants = projection
     localSpeaking = speaking
+    localEncryptionState = encryption
     participantCount = projection.count
     emitSnapshotChanged()
   }
@@ -2077,7 +2128,9 @@ extension RoomController: RoomDelegate {
   private func projectCallParticipants() -> [BridgeRemoteParticipant] {
     var merged: [String: BridgeRemoteParticipant] = [:]
     for room in callRooms {
-      for participant in Self.projectRemoteParticipants(in: room) {
+      for participant in Self.projectRemoteParticipants(
+        in: room, encryptionStates: encryptionStates)
+      {
         if let seen = merged[participant.identity], seen.publishes || !participant.publishes {
           continue
         }

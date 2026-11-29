@@ -274,6 +274,14 @@ struct BridgeError: Encodable {
   }
 }
 
+enum BridgeEncryptionState: String, Encodable {
+  case ok
+  case missingKey = "missing_key"
+  case encryptionFailed = "encryption_failed"
+  case decryptionFailed = "decryption_failed"
+  case internalError = "internal_error"
+}
+
 struct BridgeRemoteCamera: Encodable, Equatable {
   let sid: String
   let muted: Bool
@@ -304,6 +312,7 @@ struct BridgeRemoteParticipant: Encodable, Equatable {
   /// Omitted when the SDK reports `.unknown`.
   let connectionQuality: BridgeConnectionQuality?
   var speaking: Bool? = nil
+  var encryptionState: BridgeEncryptionState? = nil
 
   var publishes: Bool {
     camera != nil || screenShare != nil || screenShareAudio != nil || microphone != nil
@@ -353,6 +362,7 @@ struct BridgeStateResponse: Encodable {
   let localConnectionQuality: BridgeConnectionQuality?
   var subscriberBackends: [String] = []
   var localSpeaking = false
+  var localEncryptionState: BridgeEncryptionState? = nil
 
   // Custom encoding: `callId` must be an explicit JSON null when idle, while
   // the optional `lastError` key is omitted when absent.
@@ -369,6 +379,7 @@ struct BridgeStateResponse: Encodable {
     case localConnectionQuality
     case subscriberBackends
     case localSpeaking
+    case localEncryptionState
   }
 
   func encode(to encoder: Encoder) throws {
@@ -389,6 +400,7 @@ struct BridgeStateResponse: Encodable {
     if localSpeaking {
       try container.encode(localSpeaking, forKey: .localSpeaking)
     }
+    try container.encodeIfPresent(localEncryptionState, forKey: .localEncryptionState)
   }
 }
 

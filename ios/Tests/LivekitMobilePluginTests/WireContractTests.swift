@@ -1012,4 +1012,28 @@ final class WireContractTests: XCTestCase {
     let payload = try jsonObject(try XCTUnwrap(response.payload))
     XCTAssertEqual(payload["speakingDetection"] as? Bool, true)
   }
+
+  func testE2EEStatesMapOntoTheBridgeVocabulary() {
+    XCTAssertNil(RoomController.encryptionState(.new))
+    XCTAssertEqual(RoomController.encryptionState(.ok), .ok)
+    XCTAssertEqual(RoomController.encryptionState(.key_ratcheted), .ok)
+    XCTAssertEqual(RoomController.encryptionState(.missing_key), .missingKey)
+    XCTAssertEqual(RoomController.encryptionState(.encryption_failed), .encryptionFailed)
+    XCTAssertEqual(RoomController.encryptionState(.decryption_failed), .decryptionFailed)
+    XCTAssertEqual(RoomController.encryptionState(.internal_error), .internalError)
+  }
+
+  func testEncryptionStateIsOnlyEncodedOnceKnown() throws {
+    var snapshot = Self.idleSnapshot()
+    XCTAssertNil(try jsonObject(snapshot)["localEncryptionState"])
+    snapshot.localEncryptionState = .missingKey
+    XCTAssertEqual(try jsonObject(snapshot)["localEncryptionState"] as? String, "missing_key")
+
+    var participant = BridgeRemoteParticipant(
+      identity: "@alice:example.org", camera: nil, screenShare: nil, microphone: nil,
+      connectionQuality: nil)
+    XCTAssertNil(try jsonObject(participant)["encryptionState"])
+    participant.encryptionState = .decryptionFailed
+    XCTAssertEqual(try jsonObject(participant)["encryptionState"] as? String, "decryption_failed")
+  }
 }
