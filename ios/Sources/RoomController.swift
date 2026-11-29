@@ -67,6 +67,7 @@ final class RoomController: NSObject {
   /// encrypted; created with all initial key material installed before the
   /// Room exists, so rotation is accepted for the whole `connecting` phase.
   private var keyProvider: BaseKeyProvider?
+  private var keyIndexes: [String: Int32] = [:]
   private var revision: UInt64 = 0
   private var connectionState: BridgeConnectionState = .idle
   private var microphoneEnabled = false
@@ -237,6 +238,8 @@ final class RoomController: NSObject {
 
     // Install all initial per-identity keys before any suspension point so
     // rotation commands are accepted for the entire connecting phase.
+    keyIndexes = Dictionary(
+      keyMaterial.map { ($0.identity, $0.keyIndex) }, uniquingKeysWith: { _, last in last })
     if !keyMaterial.isEmpty {
       keyProvider = Self.makeKeyProvider(keyMaterial: keyMaterial)
     }
@@ -319,6 +322,7 @@ final class RoomController: NSObject {
     // The delegate hop for the connected transition may still be queued; sync
     // from the room so the resolved snapshot is exact (the hop deduplicates).
     applyConnectionState(.connected, from: newRoom)
+    useLocalKeyIndex(in: newRoom)
     if let outgoingCall { callKitController?.reportConnected(uuid: outgoingCall) }
 
     if args.microphoneEnabled {
@@ -644,7 +648,16 @@ final class RoomController: NSObject {
     keyProvider.setKey(
       keyData: material.keyData, participantId: material.identity,
       index: material.keyIndex)
+    keyIndexes[material.identity] = material.keyIndex
+    if let room { useLocalKeyIndex(in: room) }
     invoke.resolve(snapshot())
+  }
+
+  private func useLocalKeyIndex(in room: Room) {
+    guard let keyProvider, let identity = room.localParticipant.identity?.stringValue,
+      let index = keyIndexes[identity]
+    else { return }
+    keyProvider.setCurrentKeyIndex(index)
   }
 
   /// Decoded per-participant key material for one call attempt.
