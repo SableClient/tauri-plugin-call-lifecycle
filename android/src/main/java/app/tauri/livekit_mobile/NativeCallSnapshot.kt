@@ -2,6 +2,7 @@ package app.tauri.livekit_mobile
 
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
+import io.livekit.android.room.track.Track
 
 internal data class NativeRemoteParticipant(
     val identity: String,
@@ -53,6 +54,7 @@ internal data class NativeCallSnapshot(
     val subscriberBackends: List<String> = emptyList(),
     val localSpeaking: Boolean = false,
     val localEncryptionState: String? = null,
+    val deafened: Boolean = false,
 ) {
     /** True while a connect is in flight or a room is up. */
     val isActive: Boolean
@@ -73,6 +75,7 @@ internal data class NativeCallSnapshot(
             subscriberBackends = emptyList(),
             localSpeaking = false,
             localEncryptionState = null,
+            deafened = false,
         )
 
     companion object {
@@ -98,6 +101,13 @@ internal fun mergeRemoteParticipants(
     }
     return merged.values.sortedBy { it.identity }
 }
+
+internal fun deafenedSubscription(source: Track.Source, desired: Boolean, deafened: Boolean): Boolean? =
+    when {
+        source != Track.Source.MICROPHONE && source != Track.Source.SCREEN_SHARE_AUDIO -> null
+        desired != deafened -> null
+        else -> !deafened
+    }
 
 internal fun JSObject.putSubscriberBackends(ids: List<String>) {
     if (ids.isNotEmpty()) put("subscriberBackends", JSArray(ids))

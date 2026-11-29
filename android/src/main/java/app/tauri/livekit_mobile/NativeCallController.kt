@@ -33,6 +33,7 @@ import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.track.LocalAudioTrackOptions
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.RemoteAudioTrack
+import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import io.livekit.android.util.flow
@@ -299,6 +300,7 @@ internal class NativeCallController(
             putSubscriberBackends(current.subscriberBackends)
             if (current.localSpeaking) put("localSpeaking", true)
             current.localEncryptionState?.let { put("localEncryptionState", it) }
+            if (current.deafened) put("deafened", true)
         }
     }
 
@@ -337,6 +339,7 @@ internal class NativeCallController(
                         lastErrorCode = null,
                         localSpeaking = false,
                         localEncryptionState = null,
+                        deafened = false,
                     )
                 }
                 startCallForegroundService(preferMicrophone = microphoneEnabled)
@@ -516,6 +519,36 @@ internal class NativeCallController(
             participantVolumes[identity to screenShare] = volume
             applyParticipantVolumes()
             invoke.resolve(snapshotJson())
+        }
+    }
+
+    fun setDeafened(callId: String, deafened: Boolean, invoke: Invoke) {
+        scope.launch {
+            if (snapshot.callId != callId) {
+                invoke.resolve(snapshotJson())
+                return@launch
+            }
+            if (room == null) {
+                reject(invoke, NativeCallWire.ERR_UNAVAILABLE)
+                return@launch
+            }
+            if (snapshot.deafened != deafened) {
+                transition { copy(deafened = deafened) }
+                applyDeafened()
+                emitSnapshotChanged()
+            }
+            invoke.resolve(snapshotJson())
+        }
+    }
+
+    private fun applyDeafened() {
+        val deafened = snapshot.deafened
+        callRooms().flatMap { it.remoteParticipants.values }.forEach { participant ->
+            participant.trackPublications.values.filterIsInstance<RemoteTrackPublication>()
+                .forEach { publication ->
+                    deafenedSubscription(publication.source, publication.isDesired, deafened)
+                        ?.let(publication::setSubscribed)
+                }
         }
     }
 
@@ -1092,6 +1125,7 @@ internal class NativeCallController(
                     return@launch
                 }
                 subscriber.connected = true
+                applyDeafened()
                 applyParticipantVolumes()
                 refreshCallParticipants()
             }
@@ -1198,6 +1232,7 @@ internal class NativeCallController(
                 cameraEnabled = cameraActive,
             ).withCallParticipants()
         }
+        applyDeafened()
         startCallForegroundService(preferMicrophone = microphoneActive, preferCamera = cameraActive)
         emitSnapshotChanged()
         return true
@@ -1330,6 +1365,7 @@ internal class NativeCallController(
                 lastErrorCode = NativeCallWire.ERR_DISCONNECTED,
                 localSpeaking = false,
                 localEncryptionState = null,
+                deafened = false,
             )
         }
         teardownRoom()
@@ -1358,6 +1394,7 @@ internal class NativeCallController(
                 failCall()
             }
             is RoomEvent.ParticipantConnected -> {
+                applyDeafened()
                 transition { withCallParticipants() }
                 videoOverlay.reconcile(callRooms())
                 emitSnapshotChanged()
@@ -1373,6 +1410,7 @@ internal class NativeCallController(
             // reconciles on every remote track lifecycle event so it never
             // retains an unpublished/unsubscribed/replaced track.
             is RoomEvent.TrackPublished -> {
+                applyDeafened()
                 applyRemoteProjectionIfChanged(event.participant)
                 videoOverlay.reconcile(callRooms())
                 localVideoOverlay.reconcile(room)
@@ -1394,6 +1432,7 @@ internal class NativeCallController(
             is RoomEvent.TrackUnmuted ->
                 applyRemoteProjectionIfChanged(event.participant)
             is RoomEvent.TrackSubscribed -> {
+                applyDeafened()
                 applyParticipantVolumes()
                 applyRemoteProjectionIfChanged()
                 videoOverlay.reconcile(callRooms())

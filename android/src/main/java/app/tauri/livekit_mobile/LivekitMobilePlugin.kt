@@ -97,6 +97,12 @@ internal class SetNativeCallScreenShareEnabledArgs {
 }
 
 @InvokeArg
+internal class SetNativeCallDeafenedArgs {
+    var callId: String = ""
+    var deafened: Boolean = false
+}
+
+@InvokeArg
 internal class SetNativeCallEncryptionKeyArgs {
     var callId: String = ""
     var identity: String = ""
@@ -525,6 +531,17 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         controller.switchCamera(args.callId, invoke)
+    }
+
+    @Command
+    fun setNativeCallDeafened(invoke: Invoke) {
+        val args =
+            runCatching { invoke.parseArgs(SetNativeCallDeafenedArgs::class.java) }.getOrNull()
+        if (args == null || args.callId.isBlank()) {
+            reject(invoke, NativeCallWire.ERR_INVALID_REQUEST)
+            return
+        }
+        controller.setDeafened(args.callId, args.deafened, invoke)
     }
 
     /** Enabling settles in [handleScreenCaptureConsent]; disabling settles here. */
