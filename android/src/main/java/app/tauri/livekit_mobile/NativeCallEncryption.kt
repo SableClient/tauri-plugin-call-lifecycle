@@ -1,5 +1,6 @@
 package app.tauri.livekit_mobile
 
+import io.livekit.android.e2ee.E2EEState
 import io.livekit.android.e2ee.KeyProvider
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
@@ -140,4 +141,47 @@ internal class NativeCallE2EEKeys : KeyProvider {
         rtcKeyProvider.exportKey(participantId, index ?: 0)
 
     override fun setSifTrailer(trailer: ByteArray) = rtcKeyProvider.setSifTrailer(trailer)
+}
+
+internal fun encryptionStateWire(states: Collection<E2EEState>): String? =
+    states.mapNotNull { state ->
+        when (state) {
+            E2EEState.NEW -> null
+            E2EEState.OK,
+            E2EEState.KEY_RATCHETED -> NativeCallWire.ENCRYPTION_OK
+            E2EEState.MISSING_KEY -> NativeCallWire.ENCRYPTION_MISSING_KEY
+            E2EEState.DECRYPTION_FAILED -> NativeCallWire.ENCRYPTION_DECRYPTION_FAILED
+            E2EEState.ENCRYPTION_FAILED -> NativeCallWire.ENCRYPTION_ENCRYPTION_FAILED
+            E2EEState.INTERNAL_ERROR -> NativeCallWire.ENCRYPTION_INTERNAL_ERROR
+        }
+    }.maxByOrNull(ENCRYPTION_SEVERITY::indexOf)
+
+private val ENCRYPTION_SEVERITY =
+    listOf(
+        NativeCallWire.ENCRYPTION_OK,
+        NativeCallWire.ENCRYPTION_MISSING_KEY,
+        NativeCallWire.ENCRYPTION_DECRYPTION_FAILED,
+        NativeCallWire.ENCRYPTION_ENCRYPTION_FAILED,
+        NativeCallWire.ENCRYPTION_INTERNAL_ERROR,
+    )
+
+internal class NativeCallEncryptionStates {
+    private val states = mutableMapOf<Pair<String?, String>, E2EEState>()
+
+    fun record(identity: String?, sid: String, state: E2EEState) {
+        states[identity to sid] = state
+    }
+
+    fun forget(identity: String?, sid: String) {
+        states.remove(identity to sid)
+    }
+
+    fun forgetLocal() {
+        states.keys.removeAll { it.first == null }
+    }
+
+    fun clear() = states.clear()
+
+    fun wireFor(identity: String?): String? =
+        encryptionStateWire(states.filterKeys { it.first == identity }.values)
 }

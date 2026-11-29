@@ -20,6 +20,12 @@ internal object NativeCallWire {
     const val QUALITY_GOOD = "good"
     const val QUALITY_EXCELLENT = "excellent"
 
+    const val ENCRYPTION_OK = "ok"
+    const val ENCRYPTION_MISSING_KEY = "missing_key"
+    const val ENCRYPTION_ENCRYPTION_FAILED = "encryption_failed"
+    const val ENCRYPTION_DECRYPTION_FAILED = "decryption_failed"
+    const val ENCRYPTION_INTERNAL_ERROR = "internal_error"
+
     /** Bounded audio-route vocabulary mirrored from Telecom's endpoint types;
      * streaming and unknown endpoints have no wire value. */
     const val ROUTE_EARPIECE = "earpiece"

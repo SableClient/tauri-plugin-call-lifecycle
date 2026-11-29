@@ -109,6 +109,8 @@ internal class NativeCallController(
     // Reapply volumes when LiveKit replaces tracks.
     private val participantVolumes = mutableMapOf<Pair<String, Boolean>, Double>()
 
+    private val encryptionStates = NativeCallEncryptionStates()
+
     /** What the foreground-service notification currently shows. */
     private var presentation = NativeCallPresentation.NONE
     private var incomingCallId: String? = null
@@ -277,6 +279,7 @@ internal class NativeCallController(
                                     put("connectionQuality", quality)
                                 }
                                 if (participant.speaking) put("speaking", true)
+                                participant.encryptionState?.let { put("encryptionState", it) }
                             },
                         )
                     }
@@ -295,6 +298,7 @@ internal class NativeCallController(
             }
             putSubscriberBackends(current.subscriberBackends)
             if (current.localSpeaking) put("localSpeaking", true)
+            current.localEncryptionState?.let { put("localEncryptionState", it) }
         }
     }
 
@@ -332,6 +336,7 @@ internal class NativeCallController(
                         remoteParticipants = emptyList(),
                         lastErrorCode = null,
                         localSpeaking = false,
+                        localEncryptionState = null,
                     )
                 }
                 startCallForegroundService(preferMicrophone = microphoneEnabled)
@@ -1127,6 +1132,7 @@ internal class NativeCallController(
         val microphoneWasEnabled = snapshot.microphoneEnabled
         val cameraWasEnabled = snapshot.cameraEnabled
         eventJob?.cancel()
+        encryptionStates.forgetLocal()
         // The screen share dies with the old room.
         screenAudio?.releaseAudioResources()
         screenAudio = null
@@ -1135,6 +1141,7 @@ internal class NativeCallController(
                 connectionState = NativeCallWire.STATE_RECONNECTING,
                 screenShareEnabled = false,
                 localSpeaking = false,
+                localEncryptionState = null,
             )
         }
         emitSnapshotChanged()
@@ -1322,6 +1329,7 @@ internal class NativeCallController(
                 connectionState = NativeCallWire.STATE_FAILED,
                 lastErrorCode = NativeCallWire.ERR_DISCONNECTED,
                 localSpeaking = false,
+                localEncryptionState = null,
             )
         }
         teardownRoom()
@@ -1376,7 +1384,8 @@ internal class NativeCallController(
                     participantVolumes.remove(event.participant.identity?.value to true)
                     applyParticipantVolumes()
                 }
-                applyRemoteProjectionIfChanged(event.participant)
+                forgetEncryptionState(event.room, event.participant, event.publication.sid)
+                applyParticipantStateIfChanged()
                 videoOverlay.reconcile(callRooms())
                 localVideoOverlay.reconcile(room)
             }
@@ -1390,6 +1399,7 @@ internal class NativeCallController(
                 videoOverlay.reconcile(callRooms())
             }
             is RoomEvent.TrackUnsubscribed -> {
+                forgetEncryptionState(event.room, event.participant, event.publications.sid)
                 applyRemoteProjectionIfChanged()
                 videoOverlay.reconcile(callRooms())
             }
@@ -1399,7 +1409,20 @@ internal class NativeCallController(
                 } else {
                     applyLocalConnectionQualityIfChanged(event.quality)
                 }
-            is RoomEvent.ActiveSpeakersChanged -> applySpeakingIfChanged()
+            is RoomEvent.ActiveSpeakersChanged -> applyParticipantStateIfChanged()
+            is RoomEvent.TrackE2EEStateEvent -> {
+                if (event.publication.track == null) return
+                val participant = event.participant
+                if (participant is RemoteParticipant) {
+                    val identity = participant.identity?.value ?: return
+                    encryptionStates.record(identity, event.publication.sid, event.state)
+                } else if (event.room === room) {
+                    encryptionStates.record(null, event.publication.sid, event.state)
+                } else {
+                    return
+                }
+                applyParticipantStateIfChanged()
+            }
             else -> Unit
         }
     }
@@ -1458,6 +1481,7 @@ internal class NativeCallController(
                     microphone = microphone,
                     connectionQuality = connectionQualityWire(participant.connectionQuality),
                     speaking = participant.isSpeaking,
+                    encryptionState = encryptionStates.wireFor(identity.value),
                 )
             }
             .sortedBy { it.identity }
@@ -1482,14 +1506,32 @@ internal class NativeCallController(
         emitSnapshotChanged()
     }
 
-    private fun applySpeakingIfChanged() {
+    private fun applyParticipantStateIfChanged() {
         val localSpeaking = room?.localParticipant?.isSpeaking == true
+        val localEncryptionState = encryptionStates.wireFor(null)
         val projection = callParticipantsProjection()
-        if (snapshot.localSpeaking == localSpeaking && snapshot.remoteParticipants == projection) {
+        if (snapshot.localSpeaking == localSpeaking &&
+            snapshot.localEncryptionState == localEncryptionState &&
+            snapshot.remoteParticipants == projection
+        ) {
             return
         }
-        transition { copy(localSpeaking = localSpeaking, remoteParticipants = projection) }
+        transition {
+            copy(
+                localSpeaking = localSpeaking,
+                localEncryptionState = localEncryptionState,
+                remoteParticipants = projection,
+            )
+        }
         emitSnapshotChanged()
+    }
+
+    private fun forgetEncryptionState(eventRoom: Room, participant: Participant, sid: String) {
+        if (participant is RemoteParticipant) {
+            participant.identity?.value?.let { encryptionStates.forget(it, sid) }
+        } else if (eventRoom === room) {
+            encryptionStates.forget(null, sid)
+        }
     }
 
     private fun applyLocalConnectionQualityIfChanged(quality: ConnectionQuality) {
@@ -1527,6 +1569,7 @@ internal class NativeCallController(
         publisherUrl = null
         // Destroy key material and the native provider after every room (and its
         // frame cryptors) is fully released.
+        encryptionStates.clear()
         val endingKeys = e2ee
         e2ee = null
         endingKeys?.destroy()
