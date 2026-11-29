@@ -937,7 +937,10 @@ internal class NativeCallController(
         val track = screenAudioTrack
         screenAudioTrack = null
         track?.setAudioBufferCallback(null)
-        track?.let { runCatching { currentRoom.localParticipant.unpublishTrack(it) } }
+        track?.let {
+            runCatching { currentRoom.localParticipant.unpublishTrack(it) }
+            runCatching { it.dispose() }
+        }
         capturer.releaseAudioResources()
         audioDeviceModule(currentRoom)?.setAudioRecordEnabled(true)
     }
@@ -1424,6 +1427,10 @@ internal class NativeCallController(
             copy(
                 connectionState = NativeCallWire.STATE_FAILED,
                 lastErrorCode = NativeCallWire.sanitize(code),
+                localSpeaking = false,
+                localEncryptionState = null,
+                deafened = false,
+                screenShareAudioEnabled = false,
             )
         }
         teardownRoom()
