@@ -45,12 +45,21 @@ class NativeCallEncryptionStatesTest {
         states.record("alice", "TR_CAM", E2EEState.MISSING_KEY)
         states.record("bob", "TR_MIC", E2EEState.OK)
         states.record(null, "TR_LOCAL", E2EEState.ENCRYPTION_FAILED)
-        assertEquals("missing_key", states.wireFor("alice"))
-        assertEquals("ok", states.wireFor("bob"))
-        assertEquals("encryption_failed", states.wireFor(null))
+        assertEquals("missing_key", states.wireFor("alice", setOf("TR_MIC", "TR_CAM")))
+        assertEquals("ok", states.wireFor("bob", setOf("TR_MIC")))
+        assertEquals("encryption_failed", states.wireFor(null, setOf("TR_LOCAL")))
 
         states.record("alice", "TR_CAM", E2EEState.OK)
-        assertEquals("ok", states.wireFor("alice"))
+        assertEquals("ok", states.wireFor("alice", setOf("TR_MIC", "TR_CAM")))
+    }
+
+    @Test
+    fun `a track the participant no longer has does not count`() {
+        val states = NativeCallEncryptionStates()
+        states.record("alice", "TR_OLD", E2EEState.MISSING_KEY)
+        states.record("alice", "TR_MIC", E2EEState.OK)
+        assertEquals("ok", states.wireFor("alice", setOf("TR_MIC")))
+        assertNull(states.wireFor("alice", emptySet()))
     }
 
     @Test
@@ -61,18 +70,19 @@ class NativeCallEncryptionStatesTest {
         states.record("bob", "TR_MIC", E2EEState.OK)
         states.record(null, "TR_LOCAL", E2EEState.OK)
 
+        val sids = setOf("TR_MIC", "TR_CAM", "TR_LOCAL")
         states.forget("alice", "TR_CAM")
-        assertEquals("ok", states.wireFor("alice"))
+        assertEquals("ok", states.wireFor("alice", sids))
 
         states.forget("alice", "TR_MIC")
-        assertNull(states.wireFor("alice"))
-        assertEquals("ok", states.wireFor("bob"))
+        assertNull(states.wireFor("alice", sids))
+        assertEquals("ok", states.wireFor("bob", sids))
 
         states.forgetLocal()
-        assertNull(states.wireFor(null))
-        assertEquals("ok", states.wireFor("bob"))
+        assertNull(states.wireFor(null, sids))
+        assertEquals("ok", states.wireFor("bob", sids))
 
         states.clear()
-        assertNull(states.wireFor("bob"))
+        assertNull(states.wireFor("bob", sids))
     }
 }

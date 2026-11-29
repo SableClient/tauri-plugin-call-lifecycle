@@ -182,6 +182,6 @@ internal class NativeCallEncryptionStates {
 
     fun clear() = states.clear()
 
-    fun wireFor(identity: String?): String? =
-        encryptionStateWire(states.filterKeys { it.first == identity }.values)
+    fun wireFor(identity: String?, sids: Collection<String>): String? =
+        encryptionStateWire(states.filterKeys { it.first == identity && it.second in sids }.values)
 }

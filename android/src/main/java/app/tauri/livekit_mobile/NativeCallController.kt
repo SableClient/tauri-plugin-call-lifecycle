@@ -1595,7 +1595,8 @@ internal class NativeCallController(
                     microphone = microphone,
                     connectionQuality = connectionQualityWire(participant.connectionQuality),
                     speaking = participant.isSpeaking,
-                    encryptionState = encryptionStates.wireFor(identity.value),
+                    encryptionState =
+                        encryptionStates.wireFor(identity.value, participant.trackPublications.keys),
                 )
             }
             .sortedBy { it.identity }
@@ -1622,7 +1623,8 @@ internal class NativeCallController(
 
     private fun applyParticipantStateIfChanged() {
         val localSpeaking = room?.localParticipant?.isSpeaking == true
-        val localEncryptionState = encryptionStates.wireFor(null)
+        val localEncryptionState =
+            room?.localParticipant?.let { encryptionStates.wireFor(null, it.trackPublications.keys) }
         val projection = callParticipantsProjection()
         if (snapshot.localSpeaking == localSpeaking &&
             snapshot.localEncryptionState == localEncryptionState &&
