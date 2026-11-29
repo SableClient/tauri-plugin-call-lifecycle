@@ -1026,7 +1026,11 @@ final class RoomController: NSObject {
       fps: encoding?.frameRate ?? defaults.fps)
   }
 
-  static var displayPixels: CGSize { UIScreen.main.nativeBounds.size }
+  static var displayPixels: CGSize {
+    let bounds = UIScreen.main.bounds.size
+    let scale = UIScreen.main.nativeScale
+    return CGSize(width: bounds.width * scale, height: bounds.height * scale)
+  }
 
   nonisolated static func fitScreenDimensions(
     _ encoding: BridgeVideoEncoding?, display: CGSize
@@ -1041,7 +1045,11 @@ final class RoomController: NSObject {
     var boundShort = Double.infinity
     if let width, let height { boundShort = min(width, height) }
     let scale = min(1, boundLong / long, boundShort / short)
-    return Dimensions(width: Int32((long * scale).rounded()), height: Int32((short * scale).rounded()))
+    let fittedLong = Int32((long * scale).rounded())
+    let fittedShort = Int32((short * scale).rounded())
+    return display.width >= display.height
+      ? Dimensions(width: fittedLong, height: fittedShort)
+      : Dimensions(width: fittedShort, height: fittedLong)
   }
 
   nonisolated static func screenShareCaptureOptions(

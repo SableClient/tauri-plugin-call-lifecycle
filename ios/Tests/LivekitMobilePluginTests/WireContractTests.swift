@@ -1203,12 +1203,12 @@ final class WireContractTests: XCTestCase {
     try JSONDecoder().decode(BridgeVideoEncoding.self, from: Data(json.utf8))
   }
 
-  func testScreenBoxKeepsTheDisplayAspectInEitherOrientation() throws {
+  func testScreenBoxKeepsTheDisplayAspectAndOrientation() throws {
     let box = try screenEncoding(#"{"width": 1920, "height": 1080}"#)
     let landscape = RoomController.fitScreenDimensions(box, display: CGSize(width: 2400, height: 1080))
     let portrait = RoomController.fitScreenDimensions(box, display: CGSize(width: 1080, height: 2400))
     XCTAssertEqual(landscape, Dimensions(width: 1920, height: 864))
-    XCTAssertEqual(portrait, Dimensions(width: 1920, height: 864))
+    XCTAssertEqual(portrait, Dimensions(width: 864, height: 1920))
   }
 
   func testSingleScreenDimensionBoundsTheLongSide() throws {
@@ -1223,7 +1223,7 @@ final class WireContractTests: XCTestCase {
       RoomController.fitScreenDimensions(
         try screenEncoding(#"{"width": 3840, "height": 2160}"#),
         display: CGSize(width: 1080, height: 2400)),
-      Dimensions(width: 2400, height: 1080))
+      Dimensions(width: 1080, height: 2400))
   }
 
   func testScreenPreferenceWithoutDimensionsKeepsTheDefault() throws {
