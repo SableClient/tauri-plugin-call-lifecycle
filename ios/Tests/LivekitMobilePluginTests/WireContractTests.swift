@@ -982,4 +982,11 @@ final class WireContractTests: XCTestCase {
       payload["message"] as? String, BridgeFailureCode.invalidRequest.message)
     XCTAssertFalse(rawPayload.contains(secret))
   }
+
+  func testDisconnectAfterAFailedReconnectEndsTheCall() {
+    XCTAssertTrue(RoomController.disconnectEndsCall(.reconnecting))
+    XCTAssertTrue(RoomController.disconnectEndsCall(.connected))
+    XCTAssertFalse(RoomController.disconnectEndsCall(.idle))
+    XCTAssertFalse(RoomController.disconnectEndsCall(.failed))
+  }
 }

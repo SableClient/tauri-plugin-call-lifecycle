@@ -1932,23 +1932,17 @@ extension RoomController: RoomDelegate {
       refreshCallParticipants(force: true)
       return
     }
-    guard room === self.room else { return }
-    guard connectionState != .idle, connectionState != .failed else { return }
-
-    // If the LiveKit engine is already trying to reconnect
-    // (didStartReconnectWithMode fired), this is not terminal; let the
-    // reconnect cycle continue.
-    if connectionState == .reconnecting {
-      logRoom("Disconnect during active reconnection: letting reconnect continue")
-      return
-    }
+    guard room === self.room, Self.disconnectEndsCall(connectionState) else { return }
 
     // The SDK only reports this once its own retry ladder is exhausted and the
     // engine is torn down (it clears `e2eeManager` first), so nothing can
-    // recover. In-progress reconnection arrives as `didStartReconnectWithMode`
-    // instead, which the guard above covers.
+    // recover.
     logRoom("Disconnected after a successful connection: failing the call")
     failCall(from: room)
+  }
+
+  nonisolated static func disconnectEndsCall(_ state: BridgeConnectionState) -> Bool {
+    state != .idle && state != .failed
   }
 
   private func failCall(from room: Room) {
