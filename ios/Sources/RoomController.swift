@@ -94,6 +94,7 @@ final class RoomController: NSObject {
   private var localEncryptionState: BridgeEncryptionState?
   private var encryptionStates: [String: BridgeEncryptionState] = [:]
   private var deafened = false
+  private let microphoneGainProcessor = MicrophoneGainProcessor()
   private var attempt: UInt64 = 0
 
   // MARK: Remote video overlay state
@@ -242,6 +243,8 @@ final class RoomController: NSObject {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    applyMicrophoneGain(1)
+    applyMicrophoneGain(Self.microphoneGain(args.audioProcessing?.microphoneGain))
     removeOverlayViews()
     removeLocalOverlayView()
     connectionState = .connecting
@@ -433,13 +436,15 @@ final class RoomController: NSObject {
   /// microphone track. `setAudioProcessingOptions` throws only when the track
   /// cannot take them, which is the one case that reports a media failure.
   func setAudioProcessing(
-    callId requestedCallId: String, processing: AudioCaptureOptions, invoke: Invoke
+    callId requestedCallId: String, processing: AudioCaptureOptions, microphoneGain: Float,
+    invoke: Invoke
   ) async {
     guard callId == requestedCallId else {
       invoke.resolve(snapshot())
       return
     }
     audioProcessing = processing
+    applyMicrophoneGain(microphoneGain)
     let publication = room?.localParticipant.trackPublications.values
       .first(where: { $0.source == .microphone })
     if let track = publication?.track as? LocalAudioTrack {
@@ -474,6 +479,16 @@ final class RoomController: NSObject {
     }
     applyParticipantVolumes()
     invoke.resolve(snapshot())
+  }
+
+  nonisolated static func microphoneGain(_ requested: Double?) -> Float {
+    guard let requested, requested.isFinite else { return 1 }
+    return Float(min(max(requested, 0), 4))
+  }
+
+  private func applyMicrophoneGain(_ gain: Float) {
+    microphoneGainProcessor.gain = gain
+    AudioManager.shared.capturePostProcessingDelegate = gain == 1 ? nil : microphoneGainProcessor
   }
 
   private func applyParticipantVolumes() {
@@ -1322,6 +1337,7 @@ final class RoomController: NSObject {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    applyMicrophoneGain(1)
     removeOverlayViews()
     removeLocalOverlayView()
     if #available(iOS 15.0, *) { stopPiP() }
@@ -1496,6 +1512,7 @@ final class RoomController: NSObject {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    applyMicrophoneGain(1)
     if endSystemCall, let callId {
       callKitController?.endCall(callId: callId, remoteEnded: false)
     }
@@ -1548,6 +1565,7 @@ final class RoomController: NSObject {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    applyMicrophoneGain(1)
     emitSnapshotChanged()
     invoke.reject(error.message, code: error.code.rawValue)
   }
@@ -2066,6 +2084,7 @@ extension RoomController: RoomDelegate {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    applyMicrophoneGain(1)
     connectionState = .failed
     removeOverlayViews()
     removeLocalOverlayView()
@@ -2338,4 +2357,32 @@ private func logRoom(_ message: String) {
   #if DEBUG
   NSLog("[RoomController] \(message)")
   #endif
+}
+
+final class MicrophoneGainProcessor: NSObject, AudioCustomProcessingDelegate, @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: Float = 1
+
+  var gain: Float {
+    get { lock.withLock { value } }
+    set { lock.withLock { value = newValue } }
+  }
+
+  func audioProcessingInitialize(sampleRate sampleRateHz: Int, channels: Int) {}
+
+  func audioProcessingProcess(audioBuffer: LKAudioBuffer) {
+    let gain = gain
+    guard gain != 1 else { return }
+    for channel in 0..<audioBuffer.channels {
+      Self.apply(gain, to: audioBuffer.rawBuffer(forChannel: channel), count: audioBuffer.frames)
+    }
+  }
+
+  func audioProcessingRelease() {}
+
+  static func apply(_ gain: Float, to samples: UnsafeMutablePointer<Float>, count: Int) {
+    for index in 0..<count {
+      samples[index] = min(max(samples[index] * gain, -32768), 32767)
+    }
+  }
 }

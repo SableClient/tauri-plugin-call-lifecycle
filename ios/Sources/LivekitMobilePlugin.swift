@@ -38,6 +38,7 @@ struct BridgeAudioProcessing: Decodable {
   let echoCancellation: Bool?
   let noiseSuppression: Bool?
   let autoGainControl: Bool?
+  let microphoneGain: Double?
 
   var captureOptions: AudioCaptureOptions {
     AudioCaptureOptions(
@@ -52,6 +53,7 @@ struct SetAudioProcessingArgs: Decodable {
   let echoCancellation: Bool?
   let noiseSuppression: Bool?
   let autoGainControl: Bool?
+  let microphoneGain: Double?
 
   var captureOptions: AudioCaptureOptions {
     AudioCaptureOptions(
@@ -569,7 +571,8 @@ final class LivekitMobilePlugin: Plugin {
         return
       }
       await controller.setAudioProcessing(
-        callId: args.callId, processing: args.captureOptions, invoke: invoke)
+        callId: args.callId, processing: args.captureOptions,
+        microphoneGain: RoomController.microphoneGain(args.microphoneGain), invoke: invoke)
     }
   }
 

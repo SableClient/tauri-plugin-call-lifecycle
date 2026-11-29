@@ -1091,4 +1091,25 @@ final class WireContractTests: XCTestCase {
     let payload = try jsonObject(try XCTUnwrap(response.payload))
     XCTAssertEqual(payload["code"] as? String, "unavailable")
   }
+
+  func testMicrophoneGainIsClampedToTheContractRange() {
+    XCTAssertEqual(RoomController.microphoneGain(nil), 1)
+    XCTAssertEqual(RoomController.microphoneGain(2.5), 2.5)
+    XCTAssertEqual(RoomController.microphoneGain(9), 4)
+    XCTAssertEqual(RoomController.microphoneGain(-1), 0)
+    XCTAssertEqual(RoomController.microphoneGain(.nan), 1)
+  }
+
+  func testMicrophoneGainScalesAndClipsSamples() {
+    var samples: [Float] = [100, -100, 20000, -20000]
+    samples.withUnsafeMutableBufferPointer {
+      MicrophoneGainProcessor.apply(2, to: $0.baseAddress!, count: $0.count)
+    }
+    XCTAssertEqual(samples, [200, -200, 32767, -32768])
+  }
+
+  func testAudioProcessingDecodesMicrophoneGain() throws {
+    let (invoke, _) = makeInvoke(data: #"{"callId": "call-1", "microphoneGain": 1.5}"#)
+    XCTAssertEqual(try invoke.parseArgs(SetAudioProcessingArgs.self).microphoneGain, 1.5)
+  }
 }
