@@ -4,6 +4,7 @@ import io.livekit.android.room.participant.VideoTrackPublishDefaults
 import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.VideoEncoding
+import kotlin.math.roundToInt
 
 internal data class NativeVideoEncoding(
     val width: Int? = null,
@@ -22,6 +23,23 @@ internal data class NativeVideoPreferences(
 private val VIDEO_CODECS = setOf("vp8", "vp9", "h264", "av1")
 
 private fun Int?.positive(): Int? = this?.takeIf { it > 0 }
+
+internal fun fitScreenEncoding(
+    encoding: NativeVideoEncoding,
+    displayWidth: Int,
+    displayHeight: Int,
+): NativeVideoEncoding {
+    val width = encoding.width.positive()
+    val height = encoding.height.positive()
+    if (width == null && height == null) return encoding
+    val long = maxOf(displayWidth, displayHeight)
+    val short = minOf(displayWidth, displayHeight)
+    if (short <= 0) return encoding.copy(width = null, height = null)
+    val boundLong = maxOf(width ?: 0, height ?: 0)
+    val boundShort = if (width != null && height != null) minOf(width, height) else Int.MAX_VALUE
+    val scale = minOf(1.0, boundLong.toDouble() / long, boundShort.toDouble() / short)
+    return encoding.copy(width = (long * scale).roundToInt(), height = (short * scale).roundToInt())
+}
 
 internal fun videoCaptureOptions(
     base: LocalVideoTrackOptions,

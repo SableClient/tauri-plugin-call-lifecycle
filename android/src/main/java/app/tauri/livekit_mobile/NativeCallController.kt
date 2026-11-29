@@ -7,6 +7,8 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import app.tauri.plugin.Channel
@@ -1334,13 +1336,19 @@ internal class NativeCallController(
                 target.videoTrackCaptureDefaults.captureParams,
                 video.camera,
             )
+        val display = DisplayMetrics()
+        (appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+            .defaultDisplay
+            .getRealMetrics(display)
+        val screen =
+            video.screen?.let { fitScreenEncoding(it, display.widthPixels, display.heightPixels) }
         target.screenShareTrackCaptureDefaults =
-            videoCaptureOptions(target.screenShareTrackCaptureDefaults, video.screen)
+            videoCaptureOptions(target.screenShareTrackCaptureDefaults, screen)
         target.screenShareTrackPublishDefaults =
             videoPublishDefaults(
                 target.screenShareTrackPublishDefaults,
                 target.screenShareTrackCaptureDefaults.captureParams,
-                video.screen,
+                screen,
             )
     }
 

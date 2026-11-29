@@ -100,4 +100,39 @@ class NativeCallVideoTest {
             videoPublishDefaults(cameraPublish, camera.captureParams, NativeVideoEncoding(maxBitrate = 0)),
         )
     }
+
+    @Test
+    fun `a screen box keeps the display aspect in either orientation`() {
+        val box = NativeVideoEncoding(width = 1920, height = 1080, frameRate = 15)
+        assertEquals(
+            box.copy(width = 1920, height = 864),
+            fitScreenEncoding(box, displayWidth = 2400, displayHeight = 1080),
+        )
+        assertEquals(
+            box.copy(width = 1920, height = 864),
+            fitScreenEncoding(box, displayWidth = 1080, displayHeight = 2400),
+        )
+    }
+
+    @Test
+    fun `a single screen dimension bounds the long side`() {
+        assertEquals(
+            NativeVideoEncoding(width = 1280, height = 576),
+            fitScreenEncoding(NativeVideoEncoding(width = 1280), 2400, 1080),
+        )
+    }
+
+    @Test
+    fun `a screen box larger than the display never upscales`() {
+        assertEquals(
+            NativeVideoEncoding(width = 2400, height = 1080),
+            fitScreenEncoding(NativeVideoEncoding(width = 3840, height = 2160), 1080, 2400),
+        )
+    }
+
+    @Test
+    fun `a screen preference without dimensions is left alone`() {
+        val preference = NativeVideoEncoding(frameRate = 30, codec = "vp9")
+        assertSame(preference, fitScreenEncoding(preference, 2400, 1080))
+    }
 }
