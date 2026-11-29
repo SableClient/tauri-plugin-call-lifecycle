@@ -1062,4 +1062,33 @@ final class WireContractTests: XCTestCase {
     let response = await recording.wait()
     XCTAssertEqual(response.id, Self.rejectId)
   }
+
+  func testAudioInputTypesUseTheAndroidVocabulary() {
+    XCTAssertEqual(CallKitController.audioInputType(.builtInMic), "builtin_mic")
+    XCTAssertEqual(CallKitController.audioInputType(.headsetMic), "wired_headset")
+    XCTAssertEqual(CallKitController.audioInputType(.usbAudio), "usb")
+    XCTAssertEqual(CallKitController.audioInputType(.bluetoothHFP), "bluetooth")
+    XCTAssertNil(CallKitController.audioInputType(.builtInSpeaker))
+  }
+
+  func testAudioRoutesListTheInputs() async throws {
+    let plugin = LivekitMobilePlugin()
+    let (invoke, recording) = makeInvoke(data: #"{"callId": "unknown"}"#)
+    try plugin.getAudioRoutes(invoke)
+    let response = await recording.wait()
+    XCTAssertEqual(response.id, Self.resolveId)
+    let payload = try jsonObject(try XCTUnwrap(response.payload))
+    XCTAssertNotNil(payload["inputs"] as? [[String: Any]])
+  }
+
+  func testUnknownAudioInputRejectsUnavailable() async throws {
+    let plugin = LivekitMobilePlugin()
+    let (invoke, recording) = makeInvoke(
+      data: #"{"callId": "call-1", "inputId": "no-such-port"}"#)
+    try plugin.setAudioInput(invoke)
+    let response = await recording.wait()
+    XCTAssertEqual(response.id, Self.rejectId)
+    let payload = try jsonObject(try XCTUnwrap(response.payload))
+    XCTAssertEqual(payload["code"] as? String, "unavailable")
+  }
 }

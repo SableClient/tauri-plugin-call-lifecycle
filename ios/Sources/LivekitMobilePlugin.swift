@@ -187,6 +187,11 @@ struct SetAudioRouteArgs: Decodable {
   let routeId: String
 }
 
+struct SetAudioInputArgs: Decodable {
+  let callId: String
+  let inputId: String
+}
+
 struct UpdateCallDisplayArgs: Decodable {
   let callId: String
   let callerName: String
@@ -344,6 +349,7 @@ struct AudioRoute: Encodable {
 /// overload, which uses `JSONEncoder`.
 struct AudioRoutesResponse: Encodable {
   let routes: [AudioRoute]
+  let inputs: [AudioRoute]
   let receiver: BridgeStateResponse
 }
 
@@ -956,7 +962,9 @@ final class LivekitMobilePlugin: Plugin {
       }
       let routes = callKitController.getAudioRoutes(callId: args.callId)
       let snapshot = controller.snapshot()
-      invoke.resolve(AudioRoutesResponse(routes: routes, receiver: snapshot))
+      invoke.resolve(
+        AudioRoutesResponse(
+          routes: routes, inputs: CallKitController.audioInputs(), receiver: snapshot))
     }
   }
 
@@ -971,6 +979,24 @@ final class LivekitMobilePlugin: Plugin {
         return
       }
       callKitController.setAudioRoute(callId: args.callId, routeId: args.routeId)
+      invoke.resolve(SnapshotReceiverResponse(receiver: controller.snapshot()))
+    }
+  }
+
+  @objc public func setAudioInput(_ invoke: Invoke) throws {
+    guard let args = try? invoke.parseArgs(SetAudioInputArgs.self) else {
+      reject(invoke, .invalidRequest)
+      return
+    }
+    Task { @MainActor [weak controller] in
+      guard let controller else {
+        reject(invoke, .unavailable)
+        return
+      }
+      guard CallKitController.setAudioInput(inputId: args.inputId) else {
+        reject(invoke, .unavailable)
+        return
+      }
       invoke.resolve(SnapshotReceiverResponse(receiver: controller.snapshot()))
     }
   }

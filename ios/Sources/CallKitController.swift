@@ -885,6 +885,40 @@ final class CallKitController: NSObject {
     }
   }
 
+  static func audioInputs() -> [AudioRoute] {
+    let session = AVAudioSession.sharedInstance()
+    let current = Set(session.currentRoute.inputs.map(\.uid))
+    return (session.availableInputs ?? []).compactMap { input in
+      guard let type = audioInputType(input.portType) else { return nil }
+      return AudioRoute(
+        id: input.uid, name: input.portName, type: type, current: current.contains(input.uid))
+    }
+  }
+
+  static func setAudioInput(inputId: String) -> Bool {
+    let session = AVAudioSession.sharedInstance()
+    guard let input = session.availableInputs?.first(where: { $0.uid == inputId }) else {
+      return false
+    }
+    do {
+      try session.setPreferredInput(input)
+    } catch {
+      log("Audio input not applied: \(error.localizedDescription)")
+      return false
+    }
+    return true
+  }
+
+  nonisolated static func audioInputType(_ port: AVAudioSession.Port) -> String? {
+    switch port {
+    case .builtInMic: return "builtin_mic"
+    case .headsetMic: return "wired_headset"
+    case .usbAudio: return "usb"
+    case .bluetoothHFP: return "bluetooth"
+    default: return nil
+    }
+  }
+
   /// Having a receiver is a device trait, not a route state: deriving it from
   /// the current outputs makes the earpiece option vanish as soon as audio
   /// moves to the speaker. iPad has no receiver and always uses the speaker.
