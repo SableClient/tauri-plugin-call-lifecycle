@@ -131,6 +131,7 @@ internal class SetNativeCallCameraEnabledArgs {
 internal class SetNativeCallScreenShareEnabledArgs {
     var callId: String = ""
     var enabled: Boolean = false
+    var audio: Boolean = false
 }
 
 @InvokeArg
@@ -281,6 +282,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
 
     /** The consent dialog carries no arguments of its own. */
     private var pendingScreenShareCallId: String? = null
+    private var pendingScreenShareAudio = false
 
     private val pictureInPicture =
         NativeCallPictureInPicture(activity) { active -> applyPictureInPictureMode(active) }
@@ -384,7 +386,8 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
                 .put("systemCalls", true)
                 .put("audioRoutes", true)
                 .put("devicePicker", false)
-                .put("speakingDetection", true),
+                .put("speakingDetection", true)
+                .put("screenShareAudio", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q),
         )
     }
 
@@ -599,7 +602,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         if (!args.enabled) {
-            controller.setScreenShareEnabled(args.callId, false, null, invoke)
+            controller.setScreenShareEnabled(args.callId, false, null, false, invoke)
             return
         }
         val manager =
@@ -609,6 +612,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         pendingScreenShareCallId = args.callId
+        pendingScreenShareAudio = args.audio
         runCatching {
                 startActivityForResult(
                     invoke,
@@ -635,7 +639,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
             invoke.resolve(controller.snapshotJson())
             return
         }
-        controller.setScreenShareEnabled(callId, true, data, invoke)
+        controller.setScreenShareEnabled(callId, true, data, pendingScreenShareAudio, invoke)
     }
 
     /**

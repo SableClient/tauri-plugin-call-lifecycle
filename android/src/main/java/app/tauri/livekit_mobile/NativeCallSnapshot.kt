@@ -55,6 +55,7 @@ internal data class NativeCallSnapshot(
     val localSpeaking: Boolean = false,
     val localEncryptionState: String? = null,
     val deafened: Boolean = false,
+    val screenShareAudioEnabled: Boolean = false,
 ) {
     /** True while a connect is in flight or a room is up. */
     val isActive: Boolean
@@ -76,6 +77,7 @@ internal data class NativeCallSnapshot(
             localSpeaking = false,
             localEncryptionState = null,
             deafened = false,
+            screenShareAudioEnabled = false,
         )
 
     companion object {
@@ -108,6 +110,19 @@ internal fun deafenedSubscription(source: Track.Source, desired: Boolean, deafen
         desired != deafened -> null
         else -> !deafened
     }
+
+internal data class ScreenAudioRoute(
+    val recordMicrophone: Boolean,
+    val microphoneMuted: Boolean,
+    val screenAudioMuted: Boolean,
+)
+
+internal fun screenAudioRoute(microphoneEnabled: Boolean): ScreenAudioRoute =
+    ScreenAudioRoute(
+        recordMicrophone = microphoneEnabled,
+        microphoneMuted = !microphoneEnabled,
+        screenAudioMuted = microphoneEnabled,
+    )
 
 internal fun JSObject.putSubscriberBackends(ids: List<String>) {
     if (ids.isNotEmpty()) put("subscriberBackends", JSArray(ids))

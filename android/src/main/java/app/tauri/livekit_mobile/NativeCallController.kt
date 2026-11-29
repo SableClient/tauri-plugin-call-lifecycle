@@ -29,9 +29,11 @@ import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.ConnectionQuality
 import io.livekit.android.room.participant.Participant
+import io.livekit.android.room.participant.AudioTrackPublishOptions
 import io.livekit.android.room.participant.RemoteParticipant
 import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.track.LocalAudioTrackOptions
+import io.livekit.android.room.track.LocalTrackPublication
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
@@ -125,6 +127,7 @@ internal class NativeCallController(
     @Volatile
     private var audioHandler: AudioSwitchHandler? = null
     private var screenAudio: ScreenAudioCapturer? = null
+    private var screenAudioTrack: LocalAudioTrack? = null
 
     fun audioRoutes(callId: String): List<SystemAudioRoute> {
         if (!isActiveCall(callId)) return emptyList()
@@ -306,6 +309,7 @@ internal class NativeCallController(
             if (current.localSpeaking) put("localSpeaking", true)
             current.localEncryptionState?.let { put("localEncryptionState", it) }
             if (current.deafened) put("deafened", true)
+            if (current.screenShareAudioEnabled) put("screenShareAudioEnabled", true)
         }
     }
 
@@ -349,6 +353,7 @@ internal class NativeCallController(
                         localSpeaking = false,
                         localEncryptionState = null,
                         deafened = false,
+                        screenShareAudioEnabled = false,
                     )
                 }
                 startCallForegroundService(preferMicrophone = microphoneEnabled)
@@ -698,7 +703,7 @@ internal class NativeCallController(
             }
             try {
                 if (screenAudio != null) {
-                    audioDeviceModule(currentRoom)?.setAudioRecordEnabled(enabled)
+                    applyScreenAudioRoute(currentRoom, enabled)
                 } else {
                     currentRoom.localParticipant.setMicrophoneEnabled(enabled)
                 }
@@ -764,6 +769,7 @@ internal class NativeCallController(
         callId: String,
         enabled: Boolean,
         projectionData: Intent?,
+        audio: Boolean,
         invoke: Invoke,
     ) {
         scope.launch {
@@ -834,11 +840,13 @@ internal class NativeCallController(
                 reject(invoke, NativeCallWire.ERR_MEDIA_FAILED)
                 return@launch
             }
-            transition { copy(screenShareEnabled = enabled) }
             if (enabled) {
-                startScreenAudio(currentRoom)
+                if (audio) startScreenAudio(currentRoom)
             } else {
                 stopScreenAudio(currentRoom)
+            }
+            transition {
+                copy(screenShareEnabled = enabled, screenShareAudioEnabled = screenAudio != null)
             }
             startCallForegroundService(
                 preferMicrophone = snapshot.microphoneEnabled || screenAudio != null,
@@ -854,8 +862,8 @@ internal class NativeCallController(
     private fun handleScreenShareStopped(callId: String) {
         scope.launch {
             if (snapshot.callId != callId || !snapshot.screenShareEnabled) return@launch
-            transition { copy(screenShareEnabled = false) }
             room?.let { stopScreenAudio(it) }
+            transition { copy(screenShareEnabled = false, screenShareAudioEnabled = false) }
             startCallForegroundService(
                 preferMicrophone = snapshot.microphoneEnabled,
                 preferCamera = snapshot.cameraEnabled,
@@ -875,38 +883,63 @@ internal class NativeCallController(
         val capturer =
             runCatching { ScreenAudioCapturer.createFromScreenShareTrack(screen) }.getOrNull()
                 ?: return
+        val local = currentRoom.localParticipant
+        val track =
+            runCatching { local.createAudioTrack(SCREEN_AUDIO_TRACK_NAME) }.getOrNull()
+        if (track == null) {
+            capturer.releaseAudioResources()
+            return
+        }
+        val route = screenAudioRoute(snapshot.microphoneEnabled)
         try {
-            if (!snapshot.microphoneEnabled) {
-                audioDeviceModule(currentRoom)?.setAudioRecordEnabled(false)
-                currentRoom.localParticipant.setMicrophoneEnabled(true)
-            }
-            val microphone =
-                currentRoom.localParticipant.getTrackPublication(Track.Source.MICROPHONE)
-                    ?.track as? LocalAudioTrack
-                    ?: throw IllegalStateException("no microphone track")
-            microphone.setAudioBufferCallback(capturer)
+            track.enabled = !route.screenAudioMuted
+            track.setAudioBufferCallback(capturer)
+            audioDeviceModule(currentRoom)?.setAudioRecordEnabled(route.recordMicrophone)
+            val published =
+                local.publishAudioTrack(
+                    track,
+                    AudioTrackPublishOptions(
+                        name = SCREEN_AUDIO_TRACK_NAME,
+                        base = local.audioTrackPublishDefaults,
+                        source = Track.Source.SCREEN_SHARE_AUDIO,
+                    ),
+                )
+            if (!published) throw IllegalStateException("screen audio not published")
+            if (route.screenAudioMuted) screenAudioPublication(currentRoom, track)?.muted = true
+            screenAudioTrack = track
             screenAudio = capturer
         } catch (_: Exception) {
+            track.setAudioBufferCallback(null)
+            runCatching { local.unpublishTrack(track) }
+            runCatching { track.dispose() }
             capturer.releaseAudioResources()
-            restoreMicrophone(currentRoom)
+            audioDeviceModule(currentRoom)?.setAudioRecordEnabled(true)
         }
     }
 
-    private suspend fun stopScreenAudio(currentRoom: Room) {
+    private suspend fun applyScreenAudioRoute(currentRoom: Room, microphoneEnabled: Boolean) {
+        val route = screenAudioRoute(microphoneEnabled)
+        val publication = screenAudioTrack?.let { screenAudioPublication(currentRoom, it) }
+        if (route.screenAudioMuted) publication?.muted = true
+        if (route.microphoneMuted) currentRoom.localParticipant.setMicrophoneEnabled(false)
+        audioDeviceModule(currentRoom)?.setAudioRecordEnabled(route.recordMicrophone)
+        if (!route.microphoneMuted) currentRoom.localParticipant.setMicrophoneEnabled(true)
+        if (!route.screenAudioMuted) publication?.muted = false
+    }
+
+    private fun screenAudioPublication(currentRoom: Room, track: LocalAudioTrack): LocalTrackPublication? =
+        currentRoom.localParticipant.trackPublications.values
+            .firstOrNull { it.track === track } as? LocalTrackPublication
+
+    private fun stopScreenAudio(currentRoom: Room) {
         val capturer = screenAudio ?: return
         screenAudio = null
-        (currentRoom.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track
-            as? LocalAudioTrack)
-            ?.setAudioBufferCallback(null)
+        val track = screenAudioTrack
+        screenAudioTrack = null
+        track?.setAudioBufferCallback(null)
+        track?.let { runCatching { currentRoom.localParticipant.unpublishTrack(it) } }
         capturer.releaseAudioResources()
-        restoreMicrophone(currentRoom)
-    }
-
-    private suspend fun restoreMicrophone(currentRoom: Room) {
         audioDeviceModule(currentRoom)?.setAudioRecordEnabled(true)
-        if (!snapshot.microphoneEnabled) {
-            runCatching { currentRoom.localParticipant.setMicrophoneEnabled(false) }
-        }
     }
 
     private fun audioDeviceModule(currentRoom: Room): JavaAudioDeviceModule? =
@@ -1185,10 +1218,12 @@ internal class NativeCallController(
         // The screen share dies with the old room.
         screenAudio?.releaseAudioResources()
         screenAudio = null
+        screenAudioTrack = null
         transition {
             copy(
                 connectionState = NativeCallWire.STATE_RECONNECTING,
                 screenShareEnabled = false,
+                screenShareAudioEnabled = false,
                 localSpeaking = false,
                 localEncryptionState = null,
             )
@@ -1405,6 +1440,7 @@ internal class NativeCallController(
                 localSpeaking = false,
                 localEncryptionState = null,
                 deafened = false,
+                screenShareAudioEnabled = false,
             )
         }
         teardownRoom()
@@ -1632,6 +1668,7 @@ internal class NativeCallController(
         preferredInputId = null
         screenAudio?.releaseAudioResources()
         screenAudio = null
+        screenAudioTrack = null
         // The renderer's EGL context belongs to the room: drop it first.
         videoOverlay.clear()
         localVideoOverlay.clear()
@@ -1740,6 +1777,7 @@ internal class NativeCallController(
     private companion object {
         const val DISPOSE_TIMEOUT_MS = 3_000L
         const val CAMERA_SWITCH_TIMEOUT_MS = 5_000L
+        const val SCREEN_AUDIO_TRACK_NAME = "screen_share_audio"
     }
 }
 
