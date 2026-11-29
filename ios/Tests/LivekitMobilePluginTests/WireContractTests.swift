@@ -1153,4 +1153,11 @@ final class WireContractTests: XCTestCase {
     XCTAssertNil(RoomController.videoPublishOptions(encoding, codec: false).preferredCodec)
     XCTAssertNil(RoomController.videoCodec("h265"))
   }
+
+  func testMediaTogglesAreAcceptedWhileReconnecting() {
+    XCTAssertTrue(RoomController.acceptsMediaToggle(.connected))
+    XCTAssertTrue(RoomController.acceptsMediaToggle(.reconnecting))
+    XCTAssertFalse(RoomController.acceptsMediaToggle(.connecting))
+    XCTAssertFalse(RoomController.acceptsMediaToggle(.failed))
+  }
 }

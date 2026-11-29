@@ -96,6 +96,9 @@ final class RoomController: NSObject {
   private var deafened = false
   private let microphoneGainProcessor = MicrophoneGainProcessor()
   private var video: BridgeVideoPreferences?
+  private var pendingMicrophone: Bool?
+  private var pendingCamera: Bool?
+  private var pendingScreenShare: Bool?
   private var attempt: UInt64 = 0
 
   // MARK: Remote video overlay state
@@ -245,6 +248,9 @@ final class RoomController: NSObject {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    pendingMicrophone = nil
+    pendingCamera = nil
+    pendingScreenShare = nil
     applyMicrophoneGain(1)
     applyMicrophoneGain(Self.microphoneGain(args.audioProcessing?.microphoneGain))
     removeOverlayViews()
@@ -386,7 +392,7 @@ final class RoomController: NSObject {
       invoke.resolve(snapshot())
       return
     }
-    guard connectionState == .connected else {
+    guard Self.acceptsMediaToggle(connectionState) else {
       reject(invoke, .invalidRequest)
       return
     }
@@ -406,6 +412,14 @@ final class RoomController: NSObject {
         reject(invoke, .permissionDenied)
         return
       }
+    }
+
+    if connectionState == .reconnecting {
+      pendingMicrophone = enabled
+      microphoneEnabled = enabled
+      emitSnapshotChanged()
+      invoke.resolve(snapshot())
+      return
     }
 
     do {
@@ -540,7 +554,7 @@ final class RoomController: NSObject {
       invoke.resolve(snapshot())
       return
     }
-    guard connectionState == .connected else {
+    guard Self.acceptsMediaToggle(connectionState) else {
       reject(invoke, .invalidRequest)
       return
     }
@@ -562,17 +576,16 @@ final class RoomController: NSObject {
       }
     }
 
+    if connectionState == .reconnecting {
+      pendingCamera = enabled
+      cameraEnabled = enabled
+      emitSnapshotChanged()
+      invoke.resolve(snapshot())
+      return
+    }
+
     do {
-      if enabled {
-        try await publishVideo(.camera, in: room)
-      } else {
-        try await room.localParticipant.setCamera(enabled: false)
-      }
-      if !enabled, let publication = Self.cameraPublication(in: room) {
-        // Stopping capture alone can keep the hardware session alive;
-        // unpublishing guarantees the camera is released.
-        try await room.localParticipant.unpublish(publication: publication)
-      }
+      try await applyCamera(enabled, in: room)
     } catch {
       guard attemptId == attempt else {
         rejectCancelled(invoke)
@@ -595,6 +608,63 @@ final class RoomController: NSObject {
 
     emitSnapshotChanged()
     invoke.resolve(snapshot())
+  }
+
+  private func applyCamera(_ enabled: Bool, in room: Room) async throws {
+    if enabled {
+      try await publishVideo(.camera, in: room)
+    } else {
+      try await room.localParticipant.setCamera(enabled: false)
+    }
+    if !enabled, let publication = Self.cameraPublication(in: room) {
+      // Stopping capture alone can keep the hardware session alive;
+      // unpublishing guarantees the camera is released.
+      try await room.localParticipant.unpublish(publication: publication)
+    }
+  }
+
+  private func applyScreenShare(_ enabled: Bool, in room: Room) async throws {
+    if enabled {
+      try await publishVideo(.screenShareVideo, in: room)
+    } else {
+      try await room.localParticipant.setScreenShare(enabled: false)
+    }
+  }
+
+  private var hasPendingMedia: Bool {
+    pendingMicrophone != nil || pendingCamera != nil || pendingScreenShare != nil
+  }
+
+  private func flushPendingMedia(in room: Room) async {
+    let microphone = pendingMicrophone
+    let camera = pendingCamera
+    let screenShare = pendingScreenShare
+    pendingMicrophone = nil
+    pendingCamera = nil
+    pendingScreenShare = nil
+    var failed = false
+    if let microphone {
+      do { try await room.localParticipant.setMicrophone(enabled: microphone) } catch { failed = true }
+    }
+    if let camera {
+      do { try await applyCamera(camera, in: room) } catch { failed = true }
+    }
+    if let screenShare {
+      do { try await applyScreenShare(screenShare, in: room) } catch { failed = true }
+    }
+    guard room === self.room, connectionState == .connected else { return }
+    microphoneEnabled = room.localParticipant.isMicrophoneEnabled()
+    cameraEnabled = room.localParticipant.isCameraEnabled()
+    screenShareEnabled = room.localParticipant.isScreenShareEnabled()
+    if let callId, microphone != nil {
+      callKitController?.setMuted(!microphoneEnabled, for: callId)
+    }
+    if camera != nil {
+      callKitController?.setCameraActive(cameraEnabled)
+      if cameraEnabled { Self.enableMultitaskingCameraAccess(in: room) }
+    }
+    if failed { lastError = BridgeError(.mediaFailed) }
+    emitSnapshotChanged()
   }
 
   func switchCamera(callId requestedCallId: String, invoke: Invoke) async {
@@ -644,7 +714,7 @@ final class RoomController: NSObject {
       invoke.resolve(snapshot())
       return
     }
-    guard connectionState == .connected else {
+    guard Self.acceptsMediaToggle(connectionState) else {
       reject(invoke, .invalidRequest)
       return
     }
@@ -652,12 +722,16 @@ final class RoomController: NSObject {
     attempt &+= 1
     let attemptId = attempt
 
+    if connectionState == .reconnecting {
+      pendingScreenShare = enabled
+      screenShareEnabled = enabled
+      emitSnapshotChanged()
+      invoke.resolve(snapshot())
+      return
+    }
+
     do {
-      if enabled {
-        try await publishVideo(.screenShareVideo, in: room)
-      } else {
-        try await room.localParticipant.setScreenShare(enabled: false)
-      }
+      try await applyScreenShare(enabled, in: room)
     } catch {
       guard attemptId == attempt else {
         rejectCancelled(invoke)
@@ -1410,6 +1484,9 @@ final class RoomController: NSObject {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    pendingMicrophone = nil
+    pendingCamera = nil
+    pendingScreenShare = nil
     applyMicrophoneGain(1)
     removeOverlayViews()
     removeLocalOverlayView()
@@ -1585,6 +1662,9 @@ final class RoomController: NSObject {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    pendingMicrophone = nil
+    pendingCamera = nil
+    pendingScreenShare = nil
     applyMicrophoneGain(1)
     if endSystemCall, let callId {
       callKitController?.endCall(callId: callId, remoteEnded: false)
@@ -1609,9 +1689,9 @@ final class RoomController: NSObject {
     guard connectionState != newState else { return }
     connectionState = newState
     if newState == .connected, let room {
-      microphoneEnabled = room.localParticipant.isMicrophoneEnabled()
-      cameraEnabled = room.localParticipant.isCameraEnabled()
-      screenShareEnabled = room.localParticipant.isScreenShareEnabled()
+      microphoneEnabled = pendingMicrophone ?? room.localParticipant.isMicrophoneEnabled()
+      cameraEnabled = pendingCamera ?? room.localParticipant.isCameraEnabled()
+      screenShareEnabled = pendingScreenShare ?? room.localParticipant.isScreenShareEnabled()
       remoteParticipants = projectCallParticipants()
       participantCount = remoteParticipants.count
       localSpeaking = room.localParticipant.isSpeaking
@@ -1619,6 +1699,9 @@ final class RoomController: NSObject {
       applyDeafened(in: room)
     }
     emitSnapshotChanged()
+    if newState == .connected, let room, hasPendingMedia {
+      Task { await flushPendingMedia(in: room) }
+    }
   }
 
   private func failConnect(_ invoke: Invoke, error: BridgeError) {
@@ -1638,6 +1721,9 @@ final class RoomController: NSObject {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    pendingMicrophone = nil
+    pendingCamera = nil
+    pendingScreenShare = nil
     applyMicrophoneGain(1)
     emitSnapshotChanged()
     invoke.reject(error.message, code: error.code.rawValue)
@@ -2129,6 +2215,10 @@ extension RoomController: RoomDelegate {
     failCall(from: room)
   }
 
+  nonisolated static func acceptsMediaToggle(_ state: BridgeConnectionState) -> Bool {
+    state == .connected || state == .reconnecting
+  }
+
   nonisolated static func disconnectEndsCall(_ state: BridgeConnectionState) -> Bool {
     state != .idle && state != .failed
   }
@@ -2157,6 +2247,9 @@ extension RoomController: RoomDelegate {
     localEncryptionState = nil
     encryptionStates = [:]
     deafened = false
+    pendingMicrophone = nil
+    pendingCamera = nil
+    pendingScreenShare = nil
     applyMicrophoneGain(1)
     connectionState = .failed
     removeOverlayViews()
