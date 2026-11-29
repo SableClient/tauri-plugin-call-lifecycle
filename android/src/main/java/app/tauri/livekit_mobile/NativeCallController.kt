@@ -1018,7 +1018,9 @@ internal class NativeCallController(
                 return@launch
             }
             try {
+                val previous = keys.getLatestKeyIndex(material.identity)
                 keys.install(material)
+                if (material.keyIndex != previous) refreshSenderKeyIndex(material.identity)
             } catch (_: Exception) {
                 // A failed install must still settle the invoke, bounded.
                 reject(invoke, NativeCallWire.ERR_UNEXPECTED)
@@ -1214,6 +1216,18 @@ internal class NativeCallController(
                 ),
             ),
         ).also { created -> e2ee?.let { enableE2EE(created, it) } }
+    }
+
+    private fun refreshSenderKeyIndex(identity: String) {
+        val target = room ?: return
+        val manager = target.e2eeManager ?: return
+        val local = target.localParticipant
+        if (local.identity?.value != identity) return
+        for (publication in local.trackPublications.values) {
+            val track = publication.track ?: continue
+            manager.removePublishedTrack(track, publication, local, target)
+            manager.addPublishedTrack(track, publication, local, target)
+        }
     }
 
     private fun enableE2EE(target: Room, keys: NativeCallE2EEKeys) {
