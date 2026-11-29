@@ -107,6 +107,8 @@ internal class NativeCallController(
      * and a later change is applied to the live track. */
     private var audioProcessing = LocalAudioTrackOptions()
 
+    private var videoPreferences = NativeVideoPreferences()
+
     // Reapply volumes when LiveKit replaces tracks.
     private val participantVolumes = mutableMapOf<Pair<String, Boolean>, Double>()
 
@@ -317,6 +319,7 @@ internal class NativeCallController(
         microphoneEnabled: Boolean,
         encryptionKeys: List<NativeCallKeyMaterial>,
         processing: LocalAudioTrackOptions,
+        video: NativeVideoPreferences,
         callChannel: Channel,
         invoke: Invoke,
     ) {
@@ -325,6 +328,7 @@ internal class NativeCallController(
                 val currentAttempt = ++attempt
                 intentionalDisconnect = false
                 audioProcessing = processing
+                videoPreferences = video
                 participantVolumes.clear()
                 channel = callChannel
                 presentation = presentation.forCall(callId)
@@ -1264,7 +1268,30 @@ internal class NativeCallController(
                     },
                 ),
             ),
-        ).also { created -> e2ee?.let { enableE2EE(created, it) } }
+        ).also { created ->
+            applyVideoPreferences(created)
+            e2ee?.let { enableE2EE(created, it) }
+        }
+    }
+
+    private fun applyVideoPreferences(target: Room) {
+        val video = videoPreferences
+        target.videoTrackCaptureDefaults =
+            videoCaptureOptions(target.videoTrackCaptureDefaults, video.camera)
+        target.videoTrackPublishDefaults =
+            videoPublishDefaults(
+                target.videoTrackPublishDefaults,
+                target.videoTrackCaptureDefaults.captureParams,
+                video.camera,
+            )
+        target.screenShareTrackCaptureDefaults =
+            videoCaptureOptions(target.screenShareTrackCaptureDefaults, video.screen)
+        target.screenShareTrackPublishDefaults =
+            videoPublishDefaults(
+                target.screenShareTrackPublishDefaults,
+                target.screenShareTrackCaptureDefaults.captureParams,
+                video.screen,
+            )
     }
 
     private fun refreshSenderKeyIndex(identity: String) {

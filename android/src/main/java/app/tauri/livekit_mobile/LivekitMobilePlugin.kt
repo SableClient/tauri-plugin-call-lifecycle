@@ -32,6 +32,24 @@ private fun audioProcessingOf(args: NativeCallAudioProcessingArgs?): LocalAudioT
         autoGainControl = args?.autoGainControl ?: true,
     )
 
+private fun videoEncodingOf(args: NativeCallVideoEncodingArgs?): NativeVideoEncoding? =
+    args?.let {
+        NativeVideoEncoding(
+            width = it.width,
+            height = it.height,
+            frameRate = it.frameRate,
+            maxBitrate = it.maxBitrate,
+            codec = it.codec,
+            simulcast = it.simulcast,
+        )
+    }
+
+private fun videoPreferencesOf(args: NativeCallVideoArgs?): NativeVideoPreferences =
+    NativeVideoPreferences(
+        camera = videoEncodingOf(args?.camera),
+        screen = videoEncodingOf(args?.screen),
+    )
+
 @InvokeArg
 internal class NativeCallEncryptionKeyEntry {
     var identity: String = ""
@@ -47,6 +65,22 @@ internal class NativeCallAudioProcessingArgs {
 }
 
 @InvokeArg
+internal class NativeCallVideoEncodingArgs {
+    var width: Int? = null
+    var height: Int? = null
+    var frameRate: Int? = null
+    var maxBitrate: Int? = null
+    var codec: String? = null
+    var simulcast: Boolean? = null
+}
+
+@InvokeArg
+internal class NativeCallVideoArgs {
+    var camera: NativeCallVideoEncodingArgs? = null
+    var screen: NativeCallVideoEncodingArgs? = null
+}
+
+@InvokeArg
 internal class ConnectNativeCallArgs {
     var callId: String = ""
     var url: String = ""
@@ -54,6 +88,7 @@ internal class ConnectNativeCallArgs {
     var microphoneEnabled: Boolean = false
     var encryptionKeys: List<NativeCallEncryptionKeyEntry>? = null
     var audioProcessing: NativeCallAudioProcessingArgs? = null
+    var video: NativeCallVideoArgs? = null
     lateinit var channel: Channel
 }
 
@@ -399,6 +434,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
             args.microphoneEnabled,
             encryptionKeys,
             audioProcessingOf(args.audioProcessing),
+            videoPreferencesOf(args.video),
             args.channel,
             invoke,
         )
@@ -959,6 +995,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
                         pending.args.microphoneEnabled,
                         encryptionKeys,
                         audioProcessingOf(pending.args.audioProcessing),
+                        videoPreferencesOf(pending.args.video),
                         pending.args.channel,
                         pending.invoke,
                     )
