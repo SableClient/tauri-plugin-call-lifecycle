@@ -149,6 +149,7 @@ struct SetDeafenedArgs: Decodable {
 struct SetScreenShareEnabledArgs: Decodable {
   let callId: String
   let enabled: Bool
+  let audio: Bool?
 }
 
 // `cancelConnect`, `switchCamera` and `clearLocalVideoOverlay` reuse the
@@ -392,6 +393,7 @@ struct BridgeStateResponse: Encodable {
   var localSpeaking = false
   var localEncryptionState: BridgeEncryptionState? = nil
   var deafened = false
+  var screenShareAudioEnabled = false
 
   // Custom encoding: `callId` must be an explicit JSON null when idle, while
   // the optional `lastError` key is omitted when absent.
@@ -410,6 +412,7 @@ struct BridgeStateResponse: Encodable {
     case localSpeaking
     case localEncryptionState
     case deafened
+    case screenShareAudioEnabled
   }
 
   func encode(to encoder: Encoder) throws {
@@ -433,6 +436,9 @@ struct BridgeStateResponse: Encodable {
     try container.encodeIfPresent(localEncryptionState, forKey: .localEncryptionState)
     if deafened {
       try container.encode(deafened, forKey: .deafened)
+    }
+    if screenShareAudioEnabled {
+      try container.encode(screenShareAudioEnabled, forKey: .screenShareAudioEnabled)
     }
   }
 }
@@ -458,6 +464,8 @@ struct BridgeCapabilities: Encodable {
   let callKit: Bool
   let nativePiP: Bool
   let speakingDetection: Bool
+  let systemScreenShare: Bool
+  let screenShareAudio: Bool
 }
 
 /// Tauri-facing surface; all work is serialized through ``RoomController`` on
@@ -512,7 +520,9 @@ final class LivekitMobilePlugin: Plugin {
         BridgeCapabilities(
           microphone: true, backgroundAudio: true, camera: true, nativeVideoOverlay: true,
           screenShare: true, audioRoutes: true, systemCalls: callKit,
-          callKit: callKit, nativePiP: piPAvailable, speakingDetection: true))
+          callKit: callKit, nativePiP: piPAvailable, speakingDetection: true,
+          systemScreenShare: RoomController.capturesSystemScreen,
+          screenShareAudio: RoomController.capturesSystemScreen))
     }
   }
 
@@ -636,7 +646,7 @@ final class LivekitMobilePlugin: Plugin {
         return
       }
       await controller.setScreenShareEnabled(
-        callId: args.callId, enabled: args.enabled, invoke: invoke)
+        callId: args.callId, enabled: args.enabled, audio: args.audio ?? false, invoke: invoke)
     }
   }
 

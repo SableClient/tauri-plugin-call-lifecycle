@@ -1167,4 +1167,35 @@ final class WireContractTests: XCTestCase {
     XCTAssertTrue(CallKitController.fallsBackWithoutCallKit(.unexpected))
     XCTAssertTrue(CallKitController.fallsBackWithoutCallKit(.invalidRequest))
   }
+
+  func testScreenShareArgsDecodeTheAudioRequest() throws {
+    let (invoke, _) = makeInvoke(data: #"{"callId": "call-1", "enabled": true, "audio": true}"#)
+    XCTAssertEqual(try invoke.parseArgs(SetScreenShareEnabledArgs.self).audio, true)
+    let (legacy, _) = makeInvoke(data: #"{"callId": "call-1", "enabled": true}"#)
+    XCTAssertNil(try legacy.parseArgs(SetScreenShareEnabledArgs.self).audio)
+  }
+
+  func testScreenShareAudioIsOnlyEncodedWhileTrue() throws {
+    var snapshot = Self.idleSnapshot()
+    XCTAssertNil(try jsonObject(snapshot)["screenShareAudioEnabled"])
+    snapshot.screenShareAudioEnabled = true
+    XCTAssertEqual(try jsonObject(snapshot)["screenShareAudioEnabled"] as? Bool, true)
+  }
+
+  func testScreenCaptureUsesTheBroadcastExtensionOnlyWhenItIsBundled() {
+    XCTAssertFalse(RoomController.broadcastExtensionInstalled)
+    let options = RoomController.screenShareCaptureOptions(nil, appAudio: true)
+    XCTAssertTrue(options.appAudio)
+    XCTAssertFalse(options.useBroadcastExtension)
+  }
+
+  func testCapabilitiesReportSystemScreenShareTruthfully() async throws {
+    let plugin = LivekitMobilePlugin()
+    let (invoke, recording) = makeInvoke(data: "{}")
+    try plugin.capabilities(invoke)
+    let response = await recording.wait()
+    let payload = try jsonObject(try XCTUnwrap(response.payload))
+    XCTAssertEqual(payload["systemScreenShare"] as? Bool, RoomController.capturesSystemScreen)
+    XCTAssertEqual(payload["screenShareAudio"] as? Bool, RoomController.capturesSystemScreen)
+  }
 }

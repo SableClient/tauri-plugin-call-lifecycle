@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Combine
 import LiveKit
 import Tauri
 import UIKit
@@ -48,6 +49,35 @@ final class RoomController: NSObject {
       name: UIApplication.didBecomeActiveNotification,
       object: nil
     )
+    guard Self.broadcastExtensionInstalled else { return }
+    BroadcastManager.shared.shouldPublishTrack = false
+    broadcastObserver = BroadcastManager.shared.isBroadcastingPublisher.dropFirst().sink {
+      [weak self] isBroadcasting in
+      Task { @MainActor [weak self] in
+        await self?.handleBroadcast(isBroadcasting)
+      }
+    }
+  }
+
+  nonisolated(unsafe) private var broadcastObserver: AnyCancellable?
+
+  nonisolated static let broadcastExtensionInstalled: Bool = {
+    guard let plugins = Bundle.main.builtInPlugInsURL,
+      let bundleId = Bundle.main.bundleIdentifier,
+      let contents = try? FileManager.default.contentsOfDirectory(
+        at: plugins, includingPropertiesForKeys: nil)
+    else { return false }
+    return contents.contains { Bundle(url: $0)?.bundleIdentifier == "\(bundleId).broadcast" }
+  }()
+
+  nonisolated static var capturesSystemScreen: Bool {
+    if #available(iOS 27.0, *) { return true }
+    return broadcastExtensionInstalled
+  }
+
+  nonisolated static var usesBroadcastExtension: Bool {
+    if #available(iOS 27.0, *) { return false }
+    return broadcastExtensionInstalled
   }
 
   /// The controller lives as long as the plugin, so the observers are only
@@ -99,6 +129,8 @@ final class RoomController: NSObject {
   private var pendingMicrophone: Bool?
   private var pendingCamera: Bool?
   private var pendingScreenShare: Bool?
+  private var screenShareAudioRequested = false
+  private var screenShareAudioEnabled = false
   private var attempt: UInt64 = 0
 
   // MARK: Remote video overlay state
@@ -178,7 +210,8 @@ final class RoomController: NSObject {
       subscriberBackends: subscriberRooms.keys.sorted(),
       localSpeaking: localSpeaking,
       localEncryptionState: localEncryptionState,
-      deafened: deafened)
+      deafened: deafened,
+      screenShareAudioEnabled: screenShareAudioEnabled)
   }
 
   /// Publishes the current snapshot on the active call's channel and bumps
@@ -252,6 +285,7 @@ final class RoomController: NSObject {
     pendingCamera = nil
     pendingScreenShare = nil
     callKitController?.reclaimAudioSession()
+    endScreenShareCapture()
     applyMicrophoneGain(1)
     applyMicrophoneGain(Self.microphoneGain(args.audioProcessing?.microphoneGain))
     removeOverlayViews()
@@ -417,6 +451,17 @@ final class RoomController: NSObject {
         reject(invoke, .permissionDenied)
         return
       }
+    }
+
+    if screenShareAudioEnabled {
+      AudioManager.shared.mixer.micVolume = enabled ? 1 : 0
+      microphoneEnabled = enabled
+      if let callId {
+        callKitController?.setMuted(!enabled, for: callId)
+      }
+      emitSnapshotChanged()
+      invoke.resolve(snapshot())
+      return
     }
 
     if connectionState == .reconnecting {
@@ -629,10 +674,21 @@ final class RoomController: NSObject {
   }
 
   private func applyScreenShare(_ enabled: Bool, in room: Room) async throws {
-    if enabled {
+    if enabled, Self.usesBroadcastExtension {
+      if BroadcastManager.shared.isBroadcasting {
+        await handleBroadcast(true)
+      } else {
+        BroadcastManager.shared.requestActivation()
+      }
+    } else if enabled {
       try await publishVideo(.screenShareVideo, in: room)
+      await startScreenAudio(in: room)
     } else {
+      if Self.usesBroadcastExtension, BroadcastManager.shared.isBroadcasting {
+        BroadcastManager.shared.requestStop()
+      }
       try await room.localParticipant.setScreenShare(enabled: false)
+      await stopScreenAudio(in: room)
     }
   }
 
@@ -713,7 +769,7 @@ final class RoomController: NSObject {
   }
 
   func setScreenShareEnabled(
-    callId requestedCallId: String, enabled: Bool, invoke: Invoke
+    callId requestedCallId: String, enabled: Bool, audio: Bool, invoke: Invoke
   ) async {
     guard callId == requestedCallId, let room else {
       invoke.resolve(snapshot())
@@ -727,6 +783,8 @@ final class RoomController: NSObject {
     attempt &+= 1
     let attemptId = attempt
 
+    if enabled { screenShareAudioRequested = audio }
+
     if connectionState == .reconnecting {
       pendingScreenShare = enabled
       screenShareEnabled = enabled
@@ -737,6 +795,9 @@ final class RoomController: NSObject {
 
     do {
       try await applyScreenShare(enabled, in: room)
+    } catch let error as LiveKitError where error.type == .cancelled {
+      invoke.resolve(snapshot())
+      return
     } catch {
       guard attemptId == attempt else {
         rejectCancelled(invoke)
@@ -752,9 +813,76 @@ final class RoomController: NSObject {
       return
     }
 
-    screenShareEnabled = enabled
+    screenShareEnabled = room.localParticipant.isScreenShareEnabled()
     emitSnapshotChanged()
     invoke.resolve(snapshot())
+  }
+
+  private func handleBroadcast(_ isBroadcasting: Bool) async {
+    guard let room, connectionState == .connected else { return }
+    if isBroadcasting {
+      guard !room.localParticipant.isScreenShareEnabled() else { return }
+      let track = await LocalVideoTrack.createBroadcastScreenCapturerTrack(
+        options: Self.screenShareCaptureOptions(video?.screen, appAudio: screenShareAudioRequested))
+      do {
+        do {
+          try await room.localParticipant.publish(
+            videoTrack: track, options: Self.videoPublishOptions(video?.screen, codec: true))
+        } catch let error as LiveKitError where error.type == .codecNotSupported {
+          try await room.localParticipant.publish(
+            videoTrack: track, options: Self.videoPublishOptions(video?.screen, codec: false))
+        }
+      } catch {
+        BroadcastManager.shared.requestStop()
+        guard room === self.room else { return }
+        lastError = BridgeError(.mediaFailed)
+        emitSnapshotChanged()
+        return
+      }
+      guard room === self.room else { return }
+      await startScreenAudio(in: room)
+    } else {
+      if let publication = room.localParticipant.localVideoTracks.first(where: {
+        $0.source == .screenShareVideo
+      }) {
+        try? await room.localParticipant.unpublish(publication: publication)
+      }
+      guard room === self.room else { return }
+      await stopScreenAudio(in: room)
+    }
+    screenShareEnabled = room.localParticipant.isScreenShareEnabled()
+    emitSnapshotChanged()
+  }
+
+  private func startScreenAudio(in room: Room) async {
+    guard screenShareAudioRequested, !screenShareAudioEnabled,
+      await Self.requestMicrophonePermission(), room === self.room
+    else { return }
+    if !microphoneEnabled {
+      AudioManager.shared.mixer.micVolume = 0
+      _ = try? await room.localParticipant.setMicrophone(enabled: true)
+    }
+    guard room === self.room else { return }
+    screenShareAudioEnabled = room.localParticipant.isMicrophoneEnabled()
+    if !screenShareAudioEnabled { AudioManager.shared.mixer.micVolume = 1 }
+  }
+
+  private func stopScreenAudio(in room: Room) async {
+    guard screenShareAudioEnabled else { return }
+    screenShareAudioEnabled = false
+    AudioManager.shared.mixer.micVolume = 1
+    if !microphoneEnabled {
+      _ = try? await room.localParticipant.setMicrophone(enabled: false)
+    }
+  }
+
+  private func endScreenShareCapture() {
+    screenShareAudioRequested = false
+    screenShareAudioEnabled = false
+    AudioManager.shared.mixer.micVolume = 1
+    if Self.usesBroadcastExtension, BroadcastManager.shared.isBroadcasting {
+      BroadcastManager.shared.requestStop()
+    }
   }
 
   // MARK: - E2EE key rotation
@@ -891,14 +1019,16 @@ final class RoomController: NSObject {
   }
 
   nonisolated static func screenShareCaptureOptions(
-    _ encoding: BridgeVideoEncoding?
+    _ encoding: BridgeVideoEncoding?, appAudio: Bool = false
   ) -> ScreenShareCaptureOptions {
     let defaults = ScreenShareCaptureOptions()
     return ScreenShareCaptureOptions(
       dimensions: Dimensions(
         width: encoding?.width ?? defaults.dimensions.width,
         height: encoding?.height ?? defaults.dimensions.height),
-      fps: encoding?.frameRate ?? defaults.fps)
+      fps: encoding?.frameRate ?? defaults.fps,
+      appAudio: appAudio,
+      useBroadcastExtension: broadcastExtensionInstalled)
   }
 
   nonisolated static func videoPublishOptions(
@@ -928,7 +1058,8 @@ final class RoomController: NSObject {
     let encoding = source == .camera ? video?.camera : video?.screen
     let capture: CaptureOptions =
       source == .camera
-      ? Self.cameraCaptureOptions(encoding) : Self.screenShareCaptureOptions(encoding)
+      ? Self.cameraCaptureOptions(encoding)
+      : Self.screenShareCaptureOptions(encoding, appAudio: screenShareAudioRequested)
     do {
       try await room.localParticipant.set(
         source: source, enabled: true, captureOptions: capture,
@@ -1493,6 +1624,7 @@ final class RoomController: NSObject {
     pendingCamera = nil
     pendingScreenShare = nil
     callKitController?.reclaimAudioSession()
+    endScreenShareCapture()
     applyMicrophoneGain(1)
     removeOverlayViews()
     removeLocalOverlayView()
@@ -1672,6 +1804,7 @@ final class RoomController: NSObject {
     pendingCamera = nil
     pendingScreenShare = nil
     callKitController?.reclaimAudioSession()
+    endScreenShareCapture()
     applyMicrophoneGain(1)
     if endSystemCall, let callId {
       callKitController?.endCall(callId: callId, remoteEnded: false)
@@ -1696,7 +1829,9 @@ final class RoomController: NSObject {
     guard connectionState != newState else { return }
     connectionState = newState
     if newState == .connected, let room {
-      microphoneEnabled = pendingMicrophone ?? room.localParticipant.isMicrophoneEnabled()
+      if !screenShareAudioEnabled {
+        microphoneEnabled = pendingMicrophone ?? room.localParticipant.isMicrophoneEnabled()
+      }
       cameraEnabled = pendingCamera ?? room.localParticipant.isCameraEnabled()
       screenShareEnabled = pendingScreenShare ?? room.localParticipant.isScreenShareEnabled()
       remoteParticipants = projectCallParticipants()
@@ -1732,6 +1867,7 @@ final class RoomController: NSObject {
     pendingCamera = nil
     pendingScreenShare = nil
     callKitController?.reclaimAudioSession()
+    endScreenShareCapture()
     applyMicrophoneGain(1)
     emitSnapshotChanged()
     invoke.reject(error.message, code: error.code.rawValue)
@@ -2097,6 +2233,19 @@ extension RoomController: RoomDelegate {
   // The explicit selectors below are required by the SDK: they disambiguate
   // the remote-participant variants from the local ones.
 
+  @objc(room:localParticipant:didUnpublishTrack:) nonisolated func room(
+    _ room: Room, participant: LocalParticipant,
+    didUnpublishTrack publication: LocalTrackPublication
+  ) {
+    guard publication.source == .screenShareVideo else { return }
+    Task { @MainActor [weak self] in
+      guard let self, room === self.room, screenShareEnabled else { return }
+      await stopScreenAudio(in: room)
+      screenShareEnabled = room.localParticipant.isScreenShareEnabled()
+      emitSnapshotChanged()
+    }
+  }
+
   @objc(room:remoteParticipant:didPublishTrack:) nonisolated func room(
     _ room: Room, participant: RemoteParticipant,
     didPublishTrack publication: RemoteTrackPublication
@@ -2259,6 +2408,7 @@ extension RoomController: RoomDelegate {
     pendingCamera = nil
     pendingScreenShare = nil
     callKitController?.reclaimAudioSession()
+    endScreenShareCapture()
     applyMicrophoneGain(1)
     connectionState = .failed
     removeOverlayViews()
