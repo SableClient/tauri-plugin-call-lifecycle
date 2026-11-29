@@ -989,4 +989,27 @@ final class WireContractTests: XCTestCase {
     XCTAssertFalse(RoomController.disconnectEndsCall(.idle))
     XCTAssertFalse(RoomController.disconnectEndsCall(.failed))
   }
+
+  func testSpeakingIsOnlyEncodedWhileTrue() throws {
+    var snapshot = Self.idleSnapshot()
+    XCTAssertNil(try jsonObject(snapshot)["localSpeaking"])
+    snapshot.localSpeaking = true
+    XCTAssertEqual(try jsonObject(snapshot)["localSpeaking"] as? Bool, true)
+
+    var participant = BridgeRemoteParticipant(
+      identity: "@alice:example.org", camera: nil, screenShare: nil, microphone: nil,
+      connectionQuality: nil)
+    XCTAssertNil(try jsonObject(participant)["speaking"])
+    participant.speaking = true
+    XCTAssertEqual(try jsonObject(participant)["speaking"] as? Bool, true)
+  }
+
+  func testCapabilitiesReportSpeakingDetection() async throws {
+    let plugin = LivekitMobilePlugin()
+    let (invoke, recording) = makeInvoke(data: "{}")
+    try plugin.capabilities(invoke)
+    let response = await recording.wait()
+    let payload = try jsonObject(try XCTUnwrap(response.payload))
+    XCTAssertEqual(payload["speakingDetection"] as? Bool, true)
+  }
 }

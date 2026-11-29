@@ -90,6 +90,7 @@ final class RoomController: NSObject {
   /// `room(_:participant:didUpdateConnectionQuality:)` delegate event for the
   /// local participant. Nil until the first such event arrives.
   private var localConnectionQuality: BridgeConnectionQuality? = nil
+  private var localSpeaking = false
   private var attempt: UInt64 = 0
 
   // MARK: Remote video overlay state
@@ -166,7 +167,8 @@ final class RoomController: NSObject {
       remoteParticipants: remoteParticipants,
       lastError: lastError,
       localConnectionQuality: localConnectionQuality,
-      subscriberBackends: subscriberRooms.keys.sorted())
+      subscriberBackends: subscriberRooms.keys.sorted(),
+      localSpeaking: localSpeaking)
   }
 
   /// Publishes the current snapshot on the active call's channel and bumps
@@ -231,6 +233,7 @@ final class RoomController: NSObject {
     screenShareEnabled = false
     participantCount = 0
     remoteParticipants = []
+    localSpeaking = false
     removeOverlayViews()
     removeLocalOverlayView()
     connectionState = .connecting
@@ -1281,6 +1284,7 @@ final class RoomController: NSObject {
     keyProvider = nil
     lastError = nil
     localConnectionQuality = nil
+    localSpeaking = false
     removeOverlayViews()
     removeLocalOverlayView()
     if #available(iOS 15.0, *) { stopPiP() }
@@ -1451,6 +1455,7 @@ final class RoomController: NSObject {
     keyProvider = nil
     lastError = nil
     localConnectionQuality = nil
+    localSpeaking = false
     if endSystemCall, let callId {
       callKitController?.endCall(callId: callId, remoteEnded: false)
     }
@@ -1479,6 +1484,7 @@ final class RoomController: NSObject {
       screenShareEnabled = room.localParticipant.isScreenShareEnabled()
       remoteParticipants = projectCallParticipants()
       participantCount = remoteParticipants.count
+      localSpeaking = room.localParticipant.isSpeaking
     }
     emitSnapshotChanged()
   }
@@ -1496,6 +1502,7 @@ final class RoomController: NSObject {
     keyProvider = nil
     lastError = error
     localConnectionQuality = nil
+    localSpeaking = false
     emitSnapshotChanged()
     invoke.reject(error.message, code: error.code.rawValue)
   }
@@ -1564,7 +1571,8 @@ final class RoomController: NSObject {
           screenShare: screenShare,
           screenShareAudio: screenShareAudio,
           microphone: microphone,
-          connectionQuality: Self.connectionQualityWire(participant.connectionQuality))
+          connectionQuality: Self.connectionQualityWire(participant.connectionQuality),
+          speaking: participant.isSpeaking ? true : nil)
       }
       .sorted { $0.identity < $1.identity }
   }
@@ -1902,6 +1910,14 @@ extension RoomController: RoomDelegate {
   }
 
   @objc nonisolated func room(
+    _ room: Room, didUpdateSpeakingParticipants participants: [Participant]
+  ) {
+    Task { @MainActor [weak self] in
+      self?.updateRemoteParticipants(from: room)
+    }
+  }
+
+  @objc nonisolated func room(
     _ room: Room, participant: Participant,
     trackPublication: TrackPublication, didUpdateIsMuted isMuted: Bool
   ) {
@@ -1967,6 +1983,7 @@ extension RoomController: RoomDelegate {
     remoteParticipants = []
     lastError = BridgeError(.disconnected)
     localConnectionQuality = nil
+    localSpeaking = false
     connectionState = .failed
     removeOverlayViews()
     removeLocalOverlayView()
@@ -2047,8 +2064,10 @@ extension RoomController: RoomDelegate {
     reconcileOverlay()
     reconcileLocalOverlay(in: room)
     let projection = projectCallParticipants()
-    guard force || projection != remoteParticipants else { return }
+    let speaking = room.localParticipant.isSpeaking
+    guard force || projection != remoteParticipants || speaking != localSpeaking else { return }
     remoteParticipants = projection
+    localSpeaking = speaking
     participantCount = projection.count
     emitSnapshotChanged()
   }

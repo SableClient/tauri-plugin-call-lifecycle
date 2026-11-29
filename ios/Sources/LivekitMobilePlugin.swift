@@ -303,6 +303,7 @@ struct BridgeRemoteParticipant: Encodable, Equatable {
   let microphone: BridgeRemoteMicrophone?
   /// Omitted when the SDK reports `.unknown`.
   let connectionQuality: BridgeConnectionQuality?
+  var speaking: Bool? = nil
 
   var publishes: Bool {
     camera != nil || screenShare != nil || screenShareAudio != nil || microphone != nil
@@ -351,6 +352,7 @@ struct BridgeStateResponse: Encodable {
   /// reports `.unknown`).
   let localConnectionQuality: BridgeConnectionQuality?
   var subscriberBackends: [String] = []
+  var localSpeaking = false
 
   // Custom encoding: `callId` must be an explicit JSON null when idle, while
   // the optional `lastError` key is omitted when absent.
@@ -366,6 +368,7 @@ struct BridgeStateResponse: Encodable {
     case lastError
     case localConnectionQuality
     case subscriberBackends
+    case localSpeaking
   }
 
   func encode(to encoder: Encoder) throws {
@@ -382,6 +385,9 @@ struct BridgeStateResponse: Encodable {
     try container.encodeIfPresent(localConnectionQuality, forKey: .localConnectionQuality)
     if !subscriberBackends.isEmpty {
       try container.encode(subscriberBackends, forKey: .subscriberBackends)
+    }
+    if localSpeaking {
+      try container.encode(localSpeaking, forKey: .localSpeaking)
     }
   }
 }
@@ -406,6 +412,7 @@ struct BridgeCapabilities: Encodable {
   let systemCalls: Bool
   let callKit: Bool
   let nativePiP: Bool
+  let speakingDetection: Bool
 }
 
 /// Tauri-facing surface; all work is serialized through ``RoomController`` on
@@ -460,7 +467,7 @@ final class LivekitMobilePlugin: Plugin {
         BridgeCapabilities(
           microphone: true, backgroundAudio: true, camera: true, nativeVideoOverlay: true,
           screenShare: true, audioRoutes: true, systemCalls: callKit,
-          callKit: callKit, nativePiP: piPAvailable))
+          callKit: callKit, nativePiP: piPAvailable, speakingDetection: true))
     }
   }
 
