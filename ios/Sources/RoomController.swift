@@ -437,8 +437,7 @@ final class RoomController: NSObject {
       return
     }
 
-    attempt &+= 1
-    let attemptId = attempt
+    var attemptId = attempt
 
     if enabled {
       let granted = await Self.requestMicrophonePermission()
@@ -472,6 +471,9 @@ final class RoomController: NSObject {
       invoke.resolve(snapshot())
       return
     }
+
+    attempt &+= 1
+    attemptId = attempt
 
     do {
       try await room.localParticipant.setMicrophone(enabled: enabled)
@@ -610,8 +612,7 @@ final class RoomController: NSObject {
       return
     }
 
-    attempt &+= 1
-    let attemptId = attempt
+    var attemptId = attempt
 
     if enabled {
       let granted = await Self.requestCameraPermission()
@@ -634,6 +635,9 @@ final class RoomController: NSObject {
       invoke.resolve(snapshot())
       return
     }
+
+    attempt &+= 1
+    attemptId = attempt
 
     do {
       try await applyCamera(enabled, in: room)
@@ -781,8 +785,7 @@ final class RoomController: NSObject {
       return
     }
 
-    attempt &+= 1
-    let attemptId = attempt
+    var attemptId = attempt
 
     if enabled { screenShareAudioRequested = audio }
 
@@ -793,6 +796,9 @@ final class RoomController: NSObject {
       invoke.resolve(snapshot())
       return
     }
+
+    attempt &+= 1
+    attemptId = attempt
 
     do {
       try await applyScreenShare(enabled, in: room)
