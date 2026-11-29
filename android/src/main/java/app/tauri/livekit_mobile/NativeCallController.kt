@@ -1601,7 +1601,9 @@ internal class NativeCallController(
                     screenShareAudio = screenShareAudio,
                     microphone = microphone,
                     connectionQuality = connectionQualityWire(participant.connectionQuality),
-                    speaking = participant.isSpeaking,
+                    speaking =
+                        participant.isSpeaking &&
+                            participant.trackPublications.values.any { it.subscribed },
                     encryptionState =
                         encryptionStates.wireFor(identity.value, participant.trackPublications.keys),
                 )
