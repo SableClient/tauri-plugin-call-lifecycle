@@ -476,6 +476,7 @@ final class RoomController: NSObject {
     attemptId = attempt
 
     do {
+      if enabled { AudioManager.shared.mixer.micVolume = 1 }
       try await room.localParticipant.setMicrophone(enabled: enabled)
     } catch {
       guard attemptId == attempt else {
@@ -687,6 +688,8 @@ final class RoomController: NSObject {
       }
     } else if enabled {
       try await publishVideo(.screenShareVideo, in: room)
+      Self.screenSharePublication(in: room).flatMap { $0.track as? LocalVideoTrack }?
+        .capturer.add(delegate: self)
       await startScreenAudio(in: room)
     } else {
       if Self.usesBroadcastExtension, BroadcastManager.shared.isBroadcasting {
@@ -787,7 +790,7 @@ final class RoomController: NSObject {
 
     var attemptId = attempt
 
-    if enabled { screenShareAudioRequested = audio }
+    if enabled { screenShareAudioRequested = audio && Self.capturesSystemScreen }
 
     if connectionState == .reconnecting {
       pendingScreenShare = enabled
@@ -850,9 +853,7 @@ final class RoomController: NSObject {
       guard room === self.room else { return }
       await startScreenAudio(in: room)
     } else {
-      if let publication = room.localParticipant.localVideoTracks.first(where: {
-        $0.source == .screenShareVideo
-      }) {
+      if let publication = Self.screenSharePublication(in: room) {
         try? await room.localParticipant.unpublish(publication: publication)
       }
       guard room === self.room else { return }
@@ -862,8 +863,24 @@ final class RoomController: NSObject {
     emitSnapshotChanged()
   }
 
+  nonisolated static func screenSharePublication(in room: Room) -> LocalTrackPublication? {
+    room.localParticipant.localVideoTracks.first(where: { $0.source == .screenShareVideo })
+  }
+
+  private func handleScreenCaptureStopped(_ capturer: VideoCapturer) async {
+    guard let room, let publication = Self.screenSharePublication(in: room),
+      (publication.track as? LocalVideoTrack)?.capturer === capturer
+    else { return }
+    try? await room.localParticipant.unpublish(publication: publication)
+    guard room === self.room else { return }
+    await stopScreenAudio(in: room)
+    screenShareEnabled = room.localParticipant.isScreenShareEnabled()
+    emitSnapshotChanged()
+  }
+
   private func startScreenAudio(in room: Room) async {
     guard screenShareAudioRequested, !screenShareAudioEnabled,
+      room.localParticipant.isScreenShareEnabled(),
       await Self.requestMicrophonePermission(), room === self.room
     else { return }
     if !microphoneEnabled {
@@ -878,9 +895,11 @@ final class RoomController: NSObject {
   private func stopScreenAudio(in room: Room) async {
     guard screenShareAudioEnabled else { return }
     screenShareAudioEnabled = false
-    AudioManager.shared.mixer.micVolume = 1
     if !microphoneEnabled {
       _ = try? await room.localParticipant.setMicrophone(enabled: false)
+    }
+    if microphoneEnabled || !room.localParticipant.isMicrophoneEnabled() {
+      AudioManager.shared.mixer.micVolume = 1
     }
   }
 
@@ -1231,6 +1250,7 @@ final class RoomController: NSObject {
         audioProcessing: audioProcessing, video: video,
         display: Self.displayPixels))
     room = newRoom
+    endScreenShareCapture()
     applyConnectionState(.reconnecting)
     await oldRoom.disconnect()
 
@@ -2274,11 +2294,26 @@ extension RoomController: RoomDelegate {
   ) {
     guard publication.source == .screenShareVideo else { return }
     Task { @MainActor [weak self] in
-      guard let self, room === self.room, screenShareEnabled else { return }
-      await stopScreenAudio(in: room)
-      screenShareEnabled = room.localParticipant.isScreenShareEnabled()
-      emitSnapshotChanged()
+      self?.syncScreenShare(in: room)
     }
+  }
+
+  @objc(room:localParticipant:didPublishTrack:) nonisolated func room(
+    _ room: Room, participant: LocalParticipant,
+    didPublishTrack publication: LocalTrackPublication
+  ) {
+    guard publication.source == .screenShareVideo else { return }
+    Task { @MainActor [weak self] in
+      self?.syncScreenShare(in: room)
+    }
+  }
+
+  private func syncScreenShare(in room: Room) {
+    guard room === self.room, connectionState == .connected || connectionState == .reconnecting,
+      screenShareEnabled != room.localParticipant.isScreenShareEnabled()
+    else { return }
+    screenShareEnabled = room.localParticipant.isScreenShareEnabled()
+    emitSnapshotChanged()
   }
 
   @objc(room:remoteParticipant:didPublishTrack:) nonisolated func room(
@@ -2743,6 +2778,15 @@ final class MicrophoneGainProcessor: NSObject, AudioCustomProcessingDelegate, @u
   static func apply(_ gain: Float, to samples: UnsafeMutablePointer<Float>, count: Int) {
     for index in 0..<count {
       samples[index] = min(max(samples[index] * gain, -32768), 32767)
+    }
+  }
+}
+
+extension RoomController: VideoCapturerDelegate {
+  nonisolated func capturer(_ capturer: VideoCapturer, didUpdate state: VideoCapturer.CapturerState) {
+    guard state == .stopped else { return }
+    Task { @MainActor [weak self] in
+      await self?.handleScreenCaptureStopped(capturer)
     }
   }
 }
