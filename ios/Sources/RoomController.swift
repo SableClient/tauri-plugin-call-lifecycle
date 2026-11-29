@@ -251,6 +251,7 @@ final class RoomController: NSObject {
     pendingMicrophone = nil
     pendingCamera = nil
     pendingScreenShare = nil
+    callKitController?.reclaimAudioSession()
     applyMicrophoneGain(1)
     applyMicrophoneGain(Self.microphoneGain(args.audioProcessing?.microphoneGain))
     removeOverlayViews()
@@ -295,10 +296,14 @@ final class RoomController: NSObject {
         return
       }
       if let failure {
-        failConnect(invoke, error: BridgeError(failure))
-        return
+        guard CallKitController.fallsBackWithoutCallKit(failure) else {
+          failConnect(invoke, error: BridgeError(failure))
+          return
+        }
+        callKitController.handAudioSessionToLiveKit()
+      } else {
+        outgoingCall = uuid
       }
-      outgoingCall = uuid
     }
 
     // Frame-only E2EE via the legacy options: the newer EncryptionOptions
@@ -1487,6 +1492,7 @@ final class RoomController: NSObject {
     pendingMicrophone = nil
     pendingCamera = nil
     pendingScreenShare = nil
+    callKitController?.reclaimAudioSession()
     applyMicrophoneGain(1)
     removeOverlayViews()
     removeLocalOverlayView()
@@ -1665,6 +1671,7 @@ final class RoomController: NSObject {
     pendingMicrophone = nil
     pendingCamera = nil
     pendingScreenShare = nil
+    callKitController?.reclaimAudioSession()
     applyMicrophoneGain(1)
     if endSystemCall, let callId {
       callKitController?.endCall(callId: callId, remoteEnded: false)
@@ -1724,6 +1731,7 @@ final class RoomController: NSObject {
     pendingMicrophone = nil
     pendingCamera = nil
     pendingScreenShare = nil
+    callKitController?.reclaimAudioSession()
     applyMicrophoneGain(1)
     emitSnapshotChanged()
     invoke.reject(error.message, code: error.code.rawValue)
@@ -2250,6 +2258,7 @@ extension RoomController: RoomDelegate {
     pendingMicrophone = nil
     pendingCamera = nil
     pendingScreenShare = nil
+    callKitController?.reclaimAudioSession()
     applyMicrophoneGain(1)
     connectionState = .failed
     removeOverlayViews()

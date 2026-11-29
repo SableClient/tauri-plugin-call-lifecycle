@@ -144,7 +144,23 @@ final class CallKitController: NSObject {
 
   var isCallKitAvailable: Bool { regionAllowsCallKit && provider != nil }
   private var callKitDisabled: Bool { !isCallKitAvailable }
-  private var ownsAudioSession: Bool { isCallKitAvailable }
+  private var ownsAudioSession: Bool { isCallKitAvailable && !liveKitOwnsCallAudio }
+  private var liveKitOwnsCallAudio = false
+
+  func handAudioSessionToLiveKit() {
+    liveKitOwnsCallAudio = true
+    applyAudioSessionOwnership()
+  }
+
+  func reclaimAudioSession() {
+    guard liveKitOwnsCallAudio else { return }
+    liveKitOwnsCallAudio = false
+    applyAudioSessionOwnership()
+  }
+
+  nonisolated static func fallsBackWithoutCallKit(_ failure: BridgeFailureCode) -> Bool {
+    failure != .busy
+  }
 
   /// No CallKit or PushKit objects exist until StoreKit confirms an allowed storefront.
   func start() {

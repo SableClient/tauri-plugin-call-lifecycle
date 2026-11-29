@@ -1160,4 +1160,11 @@ final class WireContractTests: XCTestCase {
     XCTAssertFalse(RoomController.acceptsMediaToggle(.connecting))
     XCTAssertFalse(RoomController.acceptsMediaToggle(.failed))
   }
+
+  func testCallKitFailuresFallBackToLiveKitAudioUnlessAnotherCallHoldsIt() {
+    XCTAssertFalse(CallKitController.fallsBackWithoutCallKit(.busy))
+    XCTAssertTrue(CallKitController.fallsBackWithoutCallKit(.unavailable))
+    XCTAssertTrue(CallKitController.fallsBackWithoutCallKit(.unexpected))
+    XCTAssertTrue(CallKitController.fallsBackWithoutCallKit(.invalidRequest))
+  }
 }
