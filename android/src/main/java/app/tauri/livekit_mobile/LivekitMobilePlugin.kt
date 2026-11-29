@@ -340,7 +340,8 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
                 .put("pictureInPicture", pictureInPicture.supported)
                 .put("systemCalls", true)
                 .put("audioRoutes", true)
-                .put("devicePicker", false),
+                .put("devicePicker", false)
+                .put("speakingDetection", true),
         )
     }
 

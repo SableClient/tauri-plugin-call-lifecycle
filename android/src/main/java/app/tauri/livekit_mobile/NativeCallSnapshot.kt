@@ -10,6 +10,7 @@ internal data class NativeRemoteParticipant(
     val screenShareAudio: Microphone? = null,
     val microphone: Microphone? = null,
     val connectionQuality: String? = null,
+    val speaking: Boolean = false,
 ) {
     val publishes: Boolean
         get() = camera != null || screenShare != null || screenShareAudio != null || microphone != null
@@ -49,6 +50,7 @@ internal data class NativeCallSnapshot(
     val lastErrorCode: String? = null,
     val localConnectionQuality: String? = null,
     val subscriberBackends: List<String> = emptyList(),
+    val localSpeaking: Boolean = false,
 ) {
     /** True while a connect is in flight or a room is up. */
     val isActive: Boolean
@@ -67,6 +69,7 @@ internal data class NativeCallSnapshot(
             lastErrorCode = null,
             localConnectionQuality = null,
             subscriberBackends = emptyList(),
+            localSpeaking = false,
         )
 
     companion object {

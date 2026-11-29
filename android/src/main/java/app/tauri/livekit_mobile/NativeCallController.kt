@@ -276,6 +276,7 @@ internal class NativeCallController(
                                 participant.connectionQuality?.let { quality ->
                                     put("connectionQuality", quality)
                                 }
+                                if (participant.speaking) put("speaking", true)
                             },
                         )
                     }
@@ -293,6 +294,7 @@ internal class NativeCallController(
                 put("localConnectionQuality", quality)
             }
             putSubscriberBackends(current.subscriberBackends)
+            if (current.localSpeaking) put("localSpeaking", true)
         }
     }
 
@@ -329,6 +331,7 @@ internal class NativeCallController(
                         participantCount = 0,
                         remoteParticipants = emptyList(),
                         lastErrorCode = null,
+                        localSpeaking = false,
                     )
                 }
                 startCallForegroundService(preferMicrophone = microphoneEnabled)
@@ -1128,7 +1131,11 @@ internal class NativeCallController(
         screenAudio?.releaseAudioResources()
         screenAudio = null
         transition {
-            copy(connectionState = NativeCallWire.STATE_RECONNECTING, screenShareEnabled = false)
+            copy(
+                connectionState = NativeCallWire.STATE_RECONNECTING,
+                screenShareEnabled = false,
+                localSpeaking = false,
+            )
         }
         emitSnapshotChanged()
 
@@ -1314,6 +1321,7 @@ internal class NativeCallController(
             copy(
                 connectionState = NativeCallWire.STATE_FAILED,
                 lastErrorCode = NativeCallWire.ERR_DISCONNECTED,
+                localSpeaking = false,
             )
         }
         teardownRoom()
@@ -1391,6 +1399,7 @@ internal class NativeCallController(
                 } else {
                     applyLocalConnectionQualityIfChanged(event.quality)
                 }
+            is RoomEvent.ActiveSpeakersChanged -> applySpeakingIfChanged()
             else -> Unit
         }
     }
@@ -1448,6 +1457,7 @@ internal class NativeCallController(
                     screenShareAudio = screenShareAudio,
                     microphone = microphone,
                     connectionQuality = connectionQualityWire(participant.connectionQuality),
+                    speaking = participant.isSpeaking,
                 )
             }
             .sortedBy { it.identity }
@@ -1469,6 +1479,16 @@ internal class NativeCallController(
         val projection = callParticipantsProjection()
         if (snapshot.remoteParticipants == projection) return
         transition { copy(remoteParticipants = projection) }
+        emitSnapshotChanged()
+    }
+
+    private fun applySpeakingIfChanged() {
+        val localSpeaking = room?.localParticipant?.isSpeaking == true
+        val projection = callParticipantsProjection()
+        if (snapshot.localSpeaking == localSpeaking && snapshot.remoteParticipants == projection) {
+            return
+        }
+        transition { copy(localSpeaking = localSpeaking, remoteParticipants = projection) }
         emitSnapshotChanged()
     }
 

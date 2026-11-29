@@ -216,4 +216,22 @@ class NativeCallSnapshotTest {
             )
         assertTrue(active.toIdle().subscriberBackends.isEmpty())
     }
+
+    @Test
+    fun `toIdle clears local speaking`() {
+        val active =
+            NativeCallSnapshot(
+                callId = "a",
+                connectionState = NativeCallWire.STATE_CONNECTED,
+                localSpeaking = true,
+            )
+        assertFalse(active.toIdle().localSpeaking)
+    }
+
+    @Test
+    fun `a speaking flip changes the projection`() {
+        val quiet = NativeRemoteParticipant(identity = "alice")
+        assertFalse(quiet.speaking)
+        assertNotEquals(quiet, quiet.copy(speaking = true))
+    }
 }
