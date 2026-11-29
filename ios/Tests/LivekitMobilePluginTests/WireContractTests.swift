@@ -1112,4 +1112,45 @@ final class WireContractTests: XCTestCase {
     let (invoke, _) = makeInvoke(data: #"{"callId": "call-1", "microphoneGain": 1.5}"#)
     XCTAssertEqual(try invoke.parseArgs(SetAudioProcessingArgs.self).microphoneGain, 1.5)
   }
+
+  func testConnectArgsDecodeVideoPreferences() throws {
+    let (invoke, _) = makeInvoke(
+      data: """
+        { "callId": "call-1", "url": "wss://example.test", "token": "t",
+          "microphoneEnabled": false,
+          "video": { "camera": { "width": 640, "height": 360, "frameRate": 24 },
+                     "screen": { "maxBitrate": 2500000, "codec": "vp9", "simulcast": false } } }
+        """)
+    let video = try XCTUnwrap(try invoke.parseArgs(ConnectArgs.self).video)
+    XCTAssertEqual(video.camera?.width, 640)
+    XCTAssertEqual(video.camera?.frameRate, 24)
+    XCTAssertEqual(video.screen?.codec, "vp9")
+  }
+
+  func testVideoPreferencesKeepTheSDKDefaultsForOmittedFields() throws {
+    let camera = RoomController.cameraCaptureOptions(
+      try JSONDecoder().decode(BridgeVideoEncoding.self, from: Data(#"{"width": 640}"#.utf8)))
+    XCTAssertEqual(camera.dimensions.width, 640)
+    XCTAssertEqual(camera.dimensions.height, CameraCaptureOptions().dimensions.height)
+    XCTAssertEqual(camera.fps, CameraCaptureOptions().fps)
+
+    let untouched = RoomController.videoPublishOptions(nil, codec: true)
+    XCTAssertNil(untouched.encoding)
+    XCTAssertTrue(untouched.simulcast)
+    XCTAssertNil(untouched.preferredCodec)
+  }
+
+  func testVideoPublishOptionsApplyBitrateCodecAndSimulcast() throws {
+    let encoding = try JSONDecoder().decode(
+      BridgeVideoEncoding.self,
+      from: Data(#"{"maxBitrate": 2500000, "frameRate": 15, "codec": "av1", "simulcast": false}"#.utf8))
+    let options = RoomController.videoPublishOptions(encoding, codec: true)
+    XCTAssertEqual(options.encoding?.maxBitrate, 2_500_000)
+    XCTAssertEqual(options.encoding?.maxFps, 15)
+    XCTAssertEqual(options.screenShareEncoding?.maxBitrate, 2_500_000)
+    XCTAssertFalse(options.simulcast)
+    XCTAssertEqual(options.preferredCodec, .av1)
+    XCTAssertNil(RoomController.videoPublishOptions(encoding, codec: false).preferredCodec)
+    XCTAssertNil(RoomController.videoCodec("h265"))
+  }
 }

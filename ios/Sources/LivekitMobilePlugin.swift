@@ -48,6 +48,20 @@ struct BridgeAudioProcessing: Decodable {
   }
 }
 
+struct BridgeVideoEncoding: Decodable {
+  let width: Int32?
+  let height: Int32?
+  let frameRate: Int?
+  let maxBitrate: Int?
+  let codec: String?
+  let simulcast: Bool?
+}
+
+struct BridgeVideoPreferences: Decodable {
+  let camera: BridgeVideoEncoding?
+  let screen: BridgeVideoEncoding?
+}
+
 struct SetAudioProcessingArgs: Decodable {
   let callId: String
   let echoCancellation: Bool?
@@ -83,6 +97,7 @@ struct ConnectArgs: Decodable {
   let iceServers: [BridgeIceServer]?
   let reconnectAttempts: Int?
   let callerName: String?
+  let video: BridgeVideoPreferences?
 }
 
 struct EncryptionKeyPayload: Decodable {

@@ -95,6 +95,7 @@ final class RoomController: NSObject {
   private var encryptionStates: [String: BridgeEncryptionState] = [:]
   private var deafened = false
   private let microphoneGainProcessor = MicrophoneGainProcessor()
+  private var video: BridgeVideoPreferences?
   private var attempt: UInt64 = 0
 
   // MARK: Remote video overlay state
@@ -234,6 +235,7 @@ final class RoomController: NSObject {
     cameraEnabled = false
     cameraMutedByInterruption = false
     audioProcessing = args.audioProcessing?.captureOptions ?? AudioCaptureOptions()
+    video = args.video
     participantVolumes.removeAll()
     screenShareVolumes.removeAll()
     screenShareEnabled = false
@@ -299,7 +301,7 @@ final class RoomController: NSObject {
     let newRoom = Room(
       delegate: self,
       roomOptions: Self.makeRoomOptions(
-        e2eeOptions: e2eeOptions, audioProcessing: audioProcessing))
+        e2eeOptions: e2eeOptions, audioProcessing: audioProcessing, video: video))
     room = newRoom
 
     connectOptions = Self.buildConnectOptions(from: args)
@@ -561,7 +563,11 @@ final class RoomController: NSObject {
     }
 
     do {
-      try await room.localParticipant.setCamera(enabled: enabled)
+      if enabled {
+        try await publishVideo(.camera, in: room)
+      } else {
+        try await room.localParticipant.setCamera(enabled: false)
+      }
       if !enabled, let publication = Self.cameraPublication(in: room) {
         // Stopping capture alone can keep the hardware session alive;
         // unpublishing guarantees the camera is released.
@@ -647,7 +653,11 @@ final class RoomController: NSObject {
     let attemptId = attempt
 
     do {
-      try await room.localParticipant.setScreenShare(enabled: enabled)
+      if enabled {
+        try await publishVideo(.screenShareVideo, in: room)
+      } else {
+        try await room.localParticipant.setScreenShare(enabled: false)
+      }
     } catch {
       guard attemptId == attempt else {
         rejectCancelled(invoke)
@@ -777,15 +787,78 @@ final class RoomController: NSObject {
   /// leave adaptive stream and dynacast off, and would suspend the local
   /// camera as soon as the app backgrounds, which freezes the video in PiP.
   nonisolated static func makeRoomOptions(
-    e2eeOptions: E2EEOptions?, audioProcessing: AudioCaptureOptions
+    e2eeOptions: E2EEOptions?, audioProcessing: AudioCaptureOptions,
+    video: BridgeVideoPreferences? = nil
   ) -> RoomOptions {
     RoomOptions(
+      defaultCameraCaptureOptions: cameraCaptureOptions(video?.camera),
+      defaultScreenShareCaptureOptions: screenShareCaptureOptions(video?.screen),
       defaultAudioCaptureOptions: audioProcessing,
+      defaultVideoPublishOptions: videoPublishOptions(video?.screen, codec: true),
       defaultAudioPublishOptions: AudioPublishOptions(red: e2eeOptions == nil),
       adaptiveStream: true, dynacast: true,
       suspendLocalVideoTracksInBackground: false,
       e2eeOptions: e2eeOptions,
       singlePeerConnection: true)
+  }
+
+  nonisolated static func cameraCaptureOptions(_ encoding: BridgeVideoEncoding?) -> CameraCaptureOptions {
+    let defaults = CameraCaptureOptions()
+    return CameraCaptureOptions(
+      dimensions: Dimensions(
+        width: encoding?.width ?? defaults.dimensions.width,
+        height: encoding?.height ?? defaults.dimensions.height),
+      fps: encoding?.frameRate ?? defaults.fps)
+  }
+
+  nonisolated static func screenShareCaptureOptions(
+    _ encoding: BridgeVideoEncoding?
+  ) -> ScreenShareCaptureOptions {
+    let defaults = ScreenShareCaptureOptions()
+    return ScreenShareCaptureOptions(
+      dimensions: Dimensions(
+        width: encoding?.width ?? defaults.dimensions.width,
+        height: encoding?.height ?? defaults.dimensions.height),
+      fps: encoding?.frameRate ?? defaults.fps)
+  }
+
+  nonisolated static func videoPublishOptions(
+    _ encoding: BridgeVideoEncoding?, codec: Bool
+  ) -> VideoPublishOptions {
+    let bitrate = encoding?.maxBitrate.map {
+      VideoEncoding(maxBitrate: $0, maxFps: encoding?.frameRate ?? 30)
+    }
+    return VideoPublishOptions(
+      encoding: bitrate,
+      screenShareEncoding: bitrate,
+      simulcast: encoding?.simulcast ?? true,
+      preferredCodec: codec ? encoding?.codec.flatMap(videoCodec) : nil)
+  }
+
+  nonisolated static func videoCodec(_ name: String) -> VideoCodec? {
+    switch name {
+    case "vp8": return .vp8
+    case "vp9": return .vp9
+    case "h264": return .h264
+    case "av1": return .av1
+    default: return nil
+    }
+  }
+
+  private func publishVideo(_ source: Track.Source, in room: Room) async throws {
+    let encoding = source == .camera ? video?.camera : video?.screen
+    let capture: CaptureOptions =
+      source == .camera
+      ? Self.cameraCaptureOptions(encoding) : Self.screenShareCaptureOptions(encoding)
+    do {
+      try await room.localParticipant.set(
+        source: source, enabled: true, captureOptions: capture,
+        publishOptions: Self.videoPublishOptions(encoding, codec: true))
+    } catch let error as LiveKitError where error.type == .codecNotSupported {
+      try await room.localParticipant.set(
+        source: source, enabled: true, captureOptions: capture,
+        publishOptions: Self.videoPublishOptions(encoding, codec: false))
+    }
   }
 
   /// Builds ``ConnectOptions`` from optional connect-args fields. Returns nil
@@ -877,7 +950,7 @@ final class RoomController: NSObject {
       delegate: self,
       roomOptions: Self.makeRoomOptions(
         e2eeOptions: keyProvider.map { E2EEOptions(keyProvider: $0) },
-        audioProcessing: audioProcessing))
+        audioProcessing: audioProcessing, video: video))
     let options = connectOptions
     Task {
       let connected: Bool
@@ -911,7 +984,7 @@ final class RoomController: NSObject {
       delegate: self,
       roomOptions: Self.makeRoomOptions(
         e2eeOptions: keyProvider.map { E2EEOptions(keyProvider: $0) },
-        audioProcessing: audioProcessing))
+        audioProcessing: audioProcessing, video: video))
     room = newRoom
     applyConnectionState(.reconnecting)
     await oldRoom.disconnect()
@@ -940,7 +1013,7 @@ final class RoomController: NSObject {
       _ = try? await newRoom.localParticipant.setMicrophone(enabled: true)
     }
     if cameraWasEnabled {
-      _ = try? await newRoom.localParticipant.setCamera(enabled: true)
+      _ = try? await publishVideo(.camera, in: newRoom)
     }
     guard attemptId == attempt, room === newRoom else {
       rejectCancelled(invoke)
