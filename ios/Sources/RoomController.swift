@@ -244,14 +244,11 @@ final class RoomController: NSObject {
       keyProvider = Self.makeKeyProvider(keyMaterial: keyMaterial)
     }
 
+    var publishMicrophone = args.microphoneEnabled
     if args.microphoneEnabled {
-      let granted = await Self.requestMicrophonePermission()
+      publishMicrophone = await Self.requestMicrophonePermission()
       guard attemptId == attempt else {
         rejectCancelled(invoke)
-        return
-      }
-      guard granted else {
-        failConnect(invoke, error: BridgeError(.permissionDenied))
         return
       }
     }
@@ -325,7 +322,12 @@ final class RoomController: NSObject {
     useLocalKeyIndex(in: newRoom)
     if let outgoingCall { callKitController?.reportConnected(uuid: outgoingCall) }
 
-    if args.microphoneEnabled {
+    if args.microphoneEnabled, !publishMicrophone {
+      lastError = BridgeError(.permissionDenied)
+      emitSnapshotChanged()
+    }
+
+    if publishMicrophone {
       do {
         try await newRoom.localParticipant.setMicrophone(enabled: true)
       } catch {
