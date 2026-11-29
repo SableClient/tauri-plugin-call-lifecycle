@@ -1198,4 +1198,40 @@ final class WireContractTests: XCTestCase {
     XCTAssertEqual(payload["systemScreenShare"] as? Bool, RoomController.capturesSystemScreen)
     XCTAssertEqual(payload["screenShareAudio"] as? Bool, RoomController.capturesSystemScreen)
   }
+
+  private func screenEncoding(_ json: String) throws -> BridgeVideoEncoding {
+    try JSONDecoder().decode(BridgeVideoEncoding.self, from: Data(json.utf8))
+  }
+
+  func testScreenBoxKeepsTheDisplayAspectInEitherOrientation() throws {
+    let box = try screenEncoding(#"{"width": 1920, "height": 1080}"#)
+    let landscape = RoomController.fitScreenDimensions(box, display: CGSize(width: 2400, height: 1080))
+    let portrait = RoomController.fitScreenDimensions(box, display: CGSize(width: 1080, height: 2400))
+    XCTAssertEqual(landscape, Dimensions(width: 1920, height: 864))
+    XCTAssertEqual(portrait, Dimensions(width: 1920, height: 864))
+  }
+
+  func testSingleScreenDimensionBoundsTheLongSide() throws {
+    XCTAssertEqual(
+      RoomController.fitScreenDimensions(
+        try screenEncoding(#"{"width": 1280}"#), display: CGSize(width: 2400, height: 1080)),
+      Dimensions(width: 1280, height: 576))
+  }
+
+  func testScreenBoxLargerThanTheDisplayNeverUpscales() throws {
+    XCTAssertEqual(
+      RoomController.fitScreenDimensions(
+        try screenEncoding(#"{"width": 3840, "height": 2160}"#),
+        display: CGSize(width: 1080, height: 2400)),
+      Dimensions(width: 2400, height: 1080))
+  }
+
+  func testScreenPreferenceWithoutDimensionsKeepsTheDefault() throws {
+    XCTAssertNil(
+      RoomController.fitScreenDimensions(
+        try screenEncoding(#"{"frameRate": 15}"#), display: CGSize(width: 1080, height: 2400)))
+    XCTAssertEqual(
+      RoomController.screenShareCaptureOptions(nil).dimensions,
+      ScreenShareCaptureOptions().dimensions)
+  }
 }

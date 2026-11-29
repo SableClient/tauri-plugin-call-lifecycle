@@ -346,7 +346,8 @@ final class RoomController: NSObject {
     let newRoom = Room(
       delegate: self,
       roomOptions: Self.makeRoomOptions(
-        e2eeOptions: e2eeOptions, audioProcessing: audioProcessing, video: video))
+        e2eeOptions: e2eeOptions, audioProcessing: audioProcessing, video: video,
+        display: Self.displayPixels))
     room = newRoom
 
     connectOptions = Self.buildConnectOptions(from: args)
@@ -823,7 +824,8 @@ final class RoomController: NSObject {
     if isBroadcasting {
       guard !room.localParticipant.isScreenShareEnabled() else { return }
       let track = await LocalVideoTrack.createBroadcastScreenCapturerTrack(
-        options: Self.screenShareCaptureOptions(video?.screen, appAudio: screenShareAudioRequested))
+        options: Self.screenShareCaptureOptions(
+          video?.screen, display: Self.displayPixels, appAudio: screenShareAudioRequested))
       do {
         do {
           try await room.localParticipant.publish(
@@ -995,11 +997,11 @@ final class RoomController: NSObject {
   /// camera as soon as the app backgrounds, which freezes the video in PiP.
   nonisolated static func makeRoomOptions(
     e2eeOptions: E2EEOptions?, audioProcessing: AudioCaptureOptions,
-    video: BridgeVideoPreferences? = nil
+    video: BridgeVideoPreferences? = nil, display: CGSize = .zero
   ) -> RoomOptions {
     RoomOptions(
       defaultCameraCaptureOptions: cameraCaptureOptions(video?.camera),
-      defaultScreenShareCaptureOptions: screenShareCaptureOptions(video?.screen),
+      defaultScreenShareCaptureOptions: screenShareCaptureOptions(video?.screen, display: display),
       defaultAudioCaptureOptions: audioProcessing,
       defaultVideoPublishOptions: videoPublishOptions(video?.screen, codec: true),
       defaultAudioPublishOptions: AudioPublishOptions(red: e2eeOptions == nil),
@@ -1018,14 +1020,30 @@ final class RoomController: NSObject {
       fps: encoding?.frameRate ?? defaults.fps)
   }
 
+  static var displayPixels: CGSize { UIScreen.main.nativeBounds.size }
+
+  nonisolated static func fitScreenDimensions(
+    _ encoding: BridgeVideoEncoding?, display: CGSize
+  ) -> Dimensions? {
+    let width = encoding?.width.flatMap { $0 > 0 ? Double($0) : nil }
+    let height = encoding?.height.flatMap { $0 > 0 ? Double($0) : nil }
+    guard width != nil || height != nil else { return nil }
+    let long = Double(max(display.width, display.height))
+    let short = Double(min(display.width, display.height))
+    guard short > 0 else { return nil }
+    let boundLong = max(width ?? 0, height ?? 0)
+    var boundShort = Double.infinity
+    if let width, let height { boundShort = min(width, height) }
+    let scale = min(1, boundLong / long, boundShort / short)
+    return Dimensions(width: Int32((long * scale).rounded()), height: Int32((short * scale).rounded()))
+  }
+
   nonisolated static func screenShareCaptureOptions(
-    _ encoding: BridgeVideoEncoding?, appAudio: Bool = false
+    _ encoding: BridgeVideoEncoding?, display: CGSize = .zero, appAudio: Bool = false
   ) -> ScreenShareCaptureOptions {
     let defaults = ScreenShareCaptureOptions()
     return ScreenShareCaptureOptions(
-      dimensions: Dimensions(
-        width: encoding?.width ?? defaults.dimensions.width,
-        height: encoding?.height ?? defaults.dimensions.height),
+      dimensions: fitScreenDimensions(encoding, display: display) ?? defaults.dimensions,
       fps: encoding?.frameRate ?? defaults.fps,
       appAudio: appAudio,
       useBroadcastExtension: broadcastExtensionInstalled)
@@ -1059,7 +1077,8 @@ final class RoomController: NSObject {
     let capture: CaptureOptions =
       source == .camera
       ? Self.cameraCaptureOptions(encoding)
-      : Self.screenShareCaptureOptions(encoding, appAudio: screenShareAudioRequested)
+      : Self.screenShareCaptureOptions(
+        encoding, display: Self.displayPixels, appAudio: screenShareAudioRequested)
     do {
       try await room.localParticipant.set(
         source: source, enabled: true, captureOptions: capture,
@@ -1160,7 +1179,8 @@ final class RoomController: NSObject {
       delegate: self,
       roomOptions: Self.makeRoomOptions(
         e2eeOptions: keyProvider.map { E2EEOptions(keyProvider: $0) },
-        audioProcessing: audioProcessing, video: video))
+        audioProcessing: audioProcessing, video: video,
+        display: Self.displayPixels))
     let options = connectOptions
     Task {
       let connected: Bool
@@ -1194,7 +1214,8 @@ final class RoomController: NSObject {
       delegate: self,
       roomOptions: Self.makeRoomOptions(
         e2eeOptions: keyProvider.map { E2EEOptions(keyProvider: $0) },
-        audioProcessing: audioProcessing, video: video))
+        audioProcessing: audioProcessing, video: video,
+        display: Self.displayPixels))
     room = newRoom
     applyConnectionState(.reconnecting)
     await oldRoom.disconnect()
