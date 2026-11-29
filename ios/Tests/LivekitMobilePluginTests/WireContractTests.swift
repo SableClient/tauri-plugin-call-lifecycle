@@ -1036,4 +1036,30 @@ final class WireContractTests: XCTestCase {
     participant.encryptionState = .decryptionFailed
     XCTAssertEqual(try jsonObject(participant)["encryptionState"] as? String, "decryption_failed")
   }
+
+  func testDeafenedIsOnlyEncodedWhileTrue() throws {
+    var snapshot = Self.idleSnapshot()
+    XCTAssertNil(try jsonObject(snapshot)["deafened"])
+    snapshot.deafened = true
+    XCTAssertEqual(try jsonObject(snapshot)["deafened"] as? Bool, true)
+  }
+
+  func testStaleSetDeafenedIsNoOpResolve() async throws {
+    let plugin = LivekitMobilePlugin()
+    let (invoke, recording) = makeInvoke(data: #"{"callId": "unknown", "deafened": true}"#)
+    try plugin.setNativeCallDeafened(invoke)
+    let response = await recording.wait()
+    XCTAssertEqual(response.id, Self.resolveId)
+    let payload = try jsonObject(try XCTUnwrap(response.payload))
+    XCTAssertEqual(payload["connectionState"] as? String, "idle")
+    XCTAssertNil(payload["deafened"])
+  }
+
+  func testMalformedSetDeafenedRejectsInvalidRequest() async throws {
+    let plugin = LivekitMobilePlugin()
+    let (invoke, recording) = makeInvoke(data: #"{"callId": "call-1"}"#)
+    try plugin.setNativeCallDeafened(invoke)
+    let response = await recording.wait()
+    XCTAssertEqual(response.id, Self.rejectId)
+  }
 }

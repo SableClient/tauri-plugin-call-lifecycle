@@ -124,6 +124,11 @@ struct SetCameraEnabledArgs: Decodable {
   let enabled: Bool
 }
 
+struct SetDeafenedArgs: Decodable {
+  let callId: String
+  let deafened: Bool
+}
+
 struct SetScreenShareEnabledArgs: Decodable {
   let callId: String
   let enabled: Bool
@@ -363,6 +368,7 @@ struct BridgeStateResponse: Encodable {
   var subscriberBackends: [String] = []
   var localSpeaking = false
   var localEncryptionState: BridgeEncryptionState? = nil
+  var deafened = false
 
   // Custom encoding: `callId` must be an explicit JSON null when idle, while
   // the optional `lastError` key is omitted when absent.
@@ -380,6 +386,7 @@ struct BridgeStateResponse: Encodable {
     case subscriberBackends
     case localSpeaking
     case localEncryptionState
+    case deafened
   }
 
   func encode(to encoder: Encoder) throws {
@@ -401,6 +408,9 @@ struct BridgeStateResponse: Encodable {
       try container.encode(localSpeaking, forKey: .localSpeaking)
     }
     try container.encodeIfPresent(localEncryptionState, forKey: .localEncryptionState)
+    if deafened {
+      try container.encode(deafened, forKey: .deafened)
+    }
   }
 }
 
@@ -603,6 +613,20 @@ final class LivekitMobilePlugin: Plugin {
       }
       await controller.setScreenShareEnabled(
         callId: args.callId, enabled: args.enabled, invoke: invoke)
+    }
+  }
+
+  @objc public func setNativeCallDeafened(_ invoke: Invoke) throws {
+    guard let args = try? invoke.parseArgs(SetDeafenedArgs.self) else {
+      reject(invoke, .invalidRequest)
+      return
+    }
+    Task { @MainActor [weak controller] in
+      guard let controller else {
+        reject(invoke, .unavailable)
+        return
+      }
+      controller.setDeafened(callId: args.callId, deafened: args.deafened, invoke: invoke)
     }
   }
 

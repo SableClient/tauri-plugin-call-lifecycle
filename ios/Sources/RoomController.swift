@@ -93,6 +93,7 @@ final class RoomController: NSObject {
   private var localSpeaking = false
   private var localEncryptionState: BridgeEncryptionState?
   private var encryptionStates: [String: BridgeEncryptionState] = [:]
+  private var deafened = false
   private var attempt: UInt64 = 0
 
   // MARK: Remote video overlay state
@@ -171,7 +172,8 @@ final class RoomController: NSObject {
       localConnectionQuality: localConnectionQuality,
       subscriberBackends: subscriberRooms.keys.sorted(),
       localSpeaking: localSpeaking,
-      localEncryptionState: localEncryptionState)
+      localEncryptionState: localEncryptionState,
+      deafened: deafened)
   }
 
   /// Publishes the current snapshot on the active call's channel and bumps
@@ -239,6 +241,7 @@ final class RoomController: NSObject {
     localSpeaking = false
     localEncryptionState = nil
     encryptionStates = [:]
+    deafened = false
     removeOverlayViews()
     removeLocalOverlayView()
     connectionState = .connecting
@@ -479,11 +482,36 @@ final class RoomController: NSObject {
         for publication in participant.trackPublications.values
         where publication.source == .microphone || publication.source == .screenShareAudio {
           let screen = publication.source == .screenShareAudio
-          let volume = screen
+          let volume = deafened ? 0 : screen
             ? (screenShareVolumes[identity.stringValue] ?? 0)
             : (participantVolumes[identity.stringValue] ?? 1)
           (publication.track as? RemoteAudioTrack)?.volume = volume
         }
+      }
+    }
+  }
+
+  func setDeafened(callId requestedCallId: String, deafened: Bool, invoke: Invoke) {
+    guard callId == requestedCallId else {
+      invoke.resolve(snapshot())
+      return
+    }
+    self.deafened = deafened
+    applyParticipantVolumes()
+    for room in callRooms {
+      applyDeafened(in: room, force: true)
+    }
+    emitSnapshotChanged()
+    invoke.resolve(snapshot())
+  }
+
+  private func applyDeafened(in room: Room, force: Bool = false) {
+    guard deafened || force else { return }
+    let subscribed = !deafened
+    for participant in room.remoteParticipants.values {
+      for case let publication as RemoteTrackPublication in participant.trackPublications.values
+      where publication.kind == .audio {
+        Task { try? await publication.set(subscribed: subscribed) }
       }
     }
   }
@@ -851,6 +879,7 @@ final class RoomController: NSObject {
         return
       }
       subscriberRooms[backend.id] = newRoom
+      applyDeafened(in: newRoom)
       applyParticipantVolumes()
       refreshCallParticipants(force: true)
     }
@@ -1292,6 +1321,7 @@ final class RoomController: NSObject {
     localSpeaking = false
     localEncryptionState = nil
     encryptionStates = [:]
+    deafened = false
     removeOverlayViews()
     removeLocalOverlayView()
     if #available(iOS 15.0, *) { stopPiP() }
@@ -1465,6 +1495,7 @@ final class RoomController: NSObject {
     localSpeaking = false
     localEncryptionState = nil
     encryptionStates = [:]
+    deafened = false
     if endSystemCall, let callId {
       callKitController?.endCall(callId: callId, remoteEnded: false)
     }
@@ -1495,6 +1526,7 @@ final class RoomController: NSObject {
       participantCount = remoteParticipants.count
       localSpeaking = room.localParticipant.isSpeaking
       localEncryptionState = Self.encryptionState(of: room.localParticipant, in: encryptionStates)
+      applyDeafened(in: room)
     }
     emitSnapshotChanged()
   }
@@ -1515,6 +1547,7 @@ final class RoomController: NSObject {
     localSpeaking = false
     localEncryptionState = nil
     encryptionStates = [:]
+    deafened = false
     emitSnapshotChanged()
     invoke.reject(error.message, code: error.code.rawValue)
   }
@@ -1884,6 +1917,7 @@ extension RoomController: RoomDelegate {
     didPublishTrack publication: RemoteTrackPublication
   ) {
     Task { @MainActor [weak self] in
+      self?.applyDeafened(in: room)
       self?.updateRemoteParticipants(from: room)
     }
   }
@@ -1908,6 +1942,7 @@ extension RoomController: RoomDelegate {
     didSubscribeTrack publication: RemoteTrackPublication
   ) {
     Task { @MainActor [weak self] in
+      self?.applyDeafened(in: room)
       self?.applyParticipantVolumes()
       self?.updateRemoteParticipants(from: room)
     }
@@ -2030,6 +2065,7 @@ extension RoomController: RoomDelegate {
     localSpeaking = false
     localEncryptionState = nil
     encryptionStates = [:]
+    deafened = false
     connectionState = .failed
     removeOverlayViews()
     removeLocalOverlayView()
