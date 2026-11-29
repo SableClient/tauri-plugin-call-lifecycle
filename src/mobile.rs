@@ -19,12 +19,12 @@ use crate::{
         NativeCallFailureCode, NativeCallSnapshot, NativeConnectCallFields,
         ReconcileNativeCallBackendsRequest, ReportConnectedRequest, ReportIncomingCallRequest,
         SetAudioInputRequest, SetAudioRouteRequest, SetNativeCallAudioProcessingRequest,
-        SetNativeCallCameraEnabledRequest, SetNativeCallEncryptionKeyRequest,
-        SetNativeCallLocalVideoOverlayRequest, SetNativeCallMicrophoneEnabledRequest,
-        SetNativeCallParticipantVolumeRequest, SetNativeCallPiPEnabledRequest,
-        SetNativeCallRemoteVideoOverlayRequest, SetNativeCallScreenShareEnabledRequest,
-        SetSystemCallMutedRequest, StartSystemCallRequest, SwitchNativeCallCameraRequest,
-        SystemCallAction, UpdateCallDisplayRequest,
+        SetNativeCallCameraEnabledRequest, SetNativeCallDeafenedRequest,
+        SetNativeCallEncryptionKeyRequest, SetNativeCallLocalVideoOverlayRequest,
+        SetNativeCallMicrophoneEnabledRequest, SetNativeCallParticipantVolumeRequest,
+        SetNativeCallPiPEnabledRequest, SetNativeCallRemoteVideoOverlayRequest,
+        SetNativeCallScreenShareEnabledRequest, SetSystemCallMutedRequest, StartSystemCallRequest,
+        SwitchNativeCallCameraRequest, SystemCallAction, UpdateCallDisplayRequest,
     },
 };
 
@@ -52,6 +52,7 @@ mod platform_commands {
     pub(super) const SET_PARTICIPANT_VOLUME: &str = "setNativeCallParticipantVolume";
     pub(super) const SET_SCREEN_SHARE_ENABLED: &str = "setNativeCallScreenShareEnabled";
     pub(super) const SET_PIP_ENABLED: &str = "setNativeCallPiPEnabled";
+    pub(super) const SET_DEAFENED: &str = "setNativeCallDeafened";
     pub(super) const SWITCH_CAMERA: &str = "switchNativeCallCamera";
     pub(super) const CANCEL_CONNECT: &str = "cancelNativeCallConnect";
     pub(super) const GET_STATE: &str = "getNativeCallState";
@@ -85,6 +86,7 @@ mod platform_commands {
     pub(super) const SET_PARTICIPANT_VOLUME: &str = "setParticipantVolume";
     pub(super) const SET_SCREEN_SHARE_ENABLED: &str = "setScreenShareEnabled";
     pub(super) const SET_PIP_ENABLED: &str = "setNativeCallPiPEnabled";
+    pub(super) const SET_DEAFENED: &str = "setNativeCallDeafened";
     pub(super) const SWITCH_CAMERA: &str = "switchCamera";
     pub(super) const CANCEL_CONNECT: &str = "cancelConnect";
     pub(super) const GET_STATE: &str = "getState";
@@ -260,6 +262,13 @@ impl<R: Runtime> MobileBackend<R> {
     ) -> crate::Result<NativeCallSnapshot> {
         self.invoke(platform_commands::SET_SCREEN_SHARE_ENABLED, request)
             .await
+    }
+
+    pub(crate) async fn set_native_call_deafened(
+        &self,
+        request: SetNativeCallDeafenedRequest,
+    ) -> crate::Result<NativeCallSnapshot> {
+        self.invoke(platform_commands::SET_DEAFENED, request).await
     }
 
     pub(crate) async fn set_native_call_pip_enabled(

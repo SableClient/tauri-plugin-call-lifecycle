@@ -40,6 +40,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::set_native_call_participant_volume,
             commands::set_native_call_screen_share_enabled,
             commands::set_native_call_pip_enabled,
+            commands::set_native_call_deafened,
             commands::switch_native_call_camera,
             commands::set_native_call_remote_video_overlay,
             commands::clear_native_call_remote_video_overlay,

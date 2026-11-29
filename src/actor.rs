@@ -24,12 +24,12 @@ use crate::models::{
     NativeCallCapabilities, NativeCallFailureCode, NativeCallSnapshot,
     ReconcileNativeCallBackendsRequest, ReportConnectedRequest, ReportIncomingCallRequest,
     SetAudioInputRequest, SetAudioRouteRequest, SetNativeCallAudioProcessingRequest,
-    SetNativeCallCameraEnabledRequest, SetNativeCallEncryptionKeyRequest,
-    SetNativeCallLocalVideoOverlayRequest, SetNativeCallMicrophoneEnabledRequest,
-    SetNativeCallParticipantVolumeRequest, SetNativeCallPiPEnabledRequest,
-    SetNativeCallRemoteVideoOverlayRequest, SetNativeCallScreenShareEnabledRequest,
-    SetSystemCallMutedRequest, StartSystemCallRequest, SwitchNativeCallCameraRequest,
-    SystemCallAction, UpdateCallDisplayRequest,
+    SetNativeCallCameraEnabledRequest, SetNativeCallDeafenedRequest,
+    SetNativeCallEncryptionKeyRequest, SetNativeCallLocalVideoOverlayRequest,
+    SetNativeCallMicrophoneEnabledRequest, SetNativeCallParticipantVolumeRequest,
+    SetNativeCallPiPEnabledRequest, SetNativeCallRemoteVideoOverlayRequest,
+    SetNativeCallScreenShareEnabledRequest, SetSystemCallMutedRequest, StartSystemCallRequest,
+    SwitchNativeCallCameraRequest, SystemCallAction, UpdateCallDisplayRequest,
 };
 #[cfg(mobile)]
 use crate::models::{NativeCallChannelEvent, NativeConnectCallFields};
@@ -103,7 +103,7 @@ macro_rules! forwarded_commands {
 pub(crate) enum Command {
     GetNativeCallCapabilities(oneshot::Sender<Result<NativeCallCapabilities>>),
     ConnectNativeCall(
-        ConnectNativeCallRequest,
+        Box<ConnectNativeCallRequest>,
         String,
         oneshot::Sender<Result<NativeCallSnapshot>>,
     ),
@@ -132,6 +132,8 @@ forwarded_commands! {
         => set_native_call_screen_share_enabled, |r| call_id_is_valid(&r.call_id);
     SetNativeCallPiPEnabled(SetNativeCallPiPEnabledRequest) -> NativeCallSnapshot
         => set_native_call_pip_enabled, |r| call_id_is_valid(&r.call_id);
+    SetNativeCallDeafened(SetNativeCallDeafenedRequest) -> NativeCallSnapshot
+        => set_native_call_deafened, |r| call_id_is_valid(&r.call_id);
     SwitchNativeCallCamera(SwitchNativeCallCameraRequest) -> NativeCallSnapshot
         => switch_native_call_camera, |r| call_id_is_valid(&r.call_id);
     SetNativeCallRemoteVideoOverlay(SetNativeCallRemoteVideoOverlayRequest) -> NativeCallSnapshot
@@ -284,6 +286,10 @@ fn idle_snapshot() -> NativeCallSnapshot {
         last_error: None,
         local_connection_quality: None,
         subscriber_backends: Vec::new(),
+        local_speaking: false,
+        local_encryption_state: None,
+        deafened: false,
+        screen_share_audio_enabled: false,
     }
 }
 
@@ -354,7 +360,7 @@ impl<R: Runtime> NativeCallBridge<R> {
         request: ConnectNativeCallRequest,
         owner_label: String,
     ) -> Result<NativeCallSnapshot> {
-        self.send(|response| Command::ConnectNativeCall(request, owner_label, response))
+        self.send(|response| Command::ConnectNativeCall(Box::new(request), owner_label, response))
             .await
     }
 
@@ -428,7 +434,7 @@ impl<R: Runtime> Actor<R> {
                 self.handle_get_native_call_capabilities(response).await
             }
             Command::ConnectNativeCall(request, owner_label, response) => {
-                self.handle_connect_native_call(request, owner_label, response)
+                self.handle_connect_native_call(*request, owner_label, response)
                     .await
             }
             Command::DisconnectNativeCall(request, response) => {
@@ -487,6 +493,7 @@ impl<R: Runtime> Actor<R> {
                     reconnect_attempts: request.reconnect_attempts,
                     audio_processing: request.audio_processing,
                     caller_name: request.caller_name.as_deref(),
+                    video: &request.video,
                 },
                 channel,
             })
@@ -670,6 +677,7 @@ mod tests {
             ice_servers: None,
             reconnect_attempts: None,
             caller_name: None,
+            video: Default::default(),
         }
     }
 

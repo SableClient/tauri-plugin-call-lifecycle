@@ -13,6 +13,7 @@ Default permissions for the plugin
 - `allow-set-native-call-participant-volume`
 - `allow-set-native-call-screen-share-enabled`
 - `allow-set-native-call-pip-enabled`
+- `allow-set-native-call-deafened`
 - `allow-switch-native-call-camera`
 - `allow-set-native-call-remote-video-overlay`
 - `allow-clear-native-call-remote-video-overlay`
@@ -534,6 +535,32 @@ Enables the set_native_call_camera_enabled command without any pre-configured sc
 <td>
 
 Denies the set_native_call_camera_enabled command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`livekit-mobile:allow-set-native-call-deafened`
+
+</td>
+<td>
+
+Enables the set_native_call_deafened command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`livekit-mobile:deny-set-native-call-deafened`
+
+</td>
+<td>
+
+Denies the set_native_call_deafened command without any pre-configured scope.
 
 </td>
 </tr>

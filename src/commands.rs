@@ -89,6 +89,16 @@ pub(crate) async fn set_native_call_screen_share_enabled<R: Runtime>(
 }
 
 #[tauri_command]
+pub(crate) async fn set_native_call_deafened<R: Runtime>(
+    app: AppHandle<R>,
+    payload: SetNativeCallDeafenedRequest,
+) -> Result<NativeCallSnapshot> {
+    app.native_call_bridge()
+        .set_native_call_deafened(payload)
+        .await
+}
+
+#[tauri_command]
 pub(crate) async fn set_native_call_pip_enabled<R: Runtime>(
     app: AppHandle<R>,
     payload: SetNativeCallPiPEnabledRequest,

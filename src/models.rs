@@ -133,6 +133,9 @@ pub struct NativeCallCapabilities {
     pub system_calls: bool,
     pub audio_routes: bool,
     pub push_kit: bool,
+    pub screen_share_audio: bool,
+    pub system_screen_share: bool,
+    pub speaking_detection: bool,
 }
 
 impl NativeCallCapabilities {
@@ -152,6 +155,9 @@ impl NativeCallCapabilities {
             system_calls: false,
             audio_routes: false,
             push_kit: false,
+            screen_share_audio: false,
+            system_screen_share: false,
+            speaking_detection: false,
         }
     }
 }
@@ -188,6 +194,12 @@ pub struct NativeCallCapabilitiesWire {
     audio_routes: bool,
     #[serde(default)]
     push_kit: bool,
+    #[serde(default)]
+    screen_share_audio: bool,
+    #[serde(default)]
+    system_screen_share: bool,
+    #[serde(default)]
+    speaking_detection: bool,
 }
 
 impl From<NativeCallCapabilitiesWire> for NativeCallCapabilities {
@@ -206,6 +218,9 @@ impl From<NativeCallCapabilitiesWire> for NativeCallCapabilities {
             system_calls: native.system_calls,
             audio_routes: native.audio_routes,
             push_kit: native.push_kit,
+            screen_share_audio: native.screen_share_audio,
+            system_screen_share: native.system_screen_share,
+            speaking_detection: native.speaking_detection,
         }
     }
 }
@@ -230,6 +245,17 @@ where
 {
     let raw = Option::<RawNativeCallError>::deserialize(deserializer)?;
     Ok(raw.map(|raw| NativeCallError::from_code(failure_code_from_raw(Some(&raw.code)))))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeCallEncryptionState {
+    Ok,
+    MissingKey,
+    EncryptionFailed,
+    DecryptionFailed,
+    #[serde(other)]
+    InternalError,
 }
 
 /// Camera projection of one remote participant's camera publication.
@@ -274,6 +300,10 @@ pub struct NativeCallRemoteParticipant {
     pub microphone: Option<NativeCallRemoteMicrophone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub speaking: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption_state: Option<NativeCallEncryptionState>,
 }
 
 /// Wire shape of the native room snapshot resolved by native commands and
@@ -309,6 +339,14 @@ pub struct NativeCallSnapshot {
     /// Ids of the subscribe-only backends that are currently connected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subscriber_backends: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub local_speaking: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_encryption_state: Option<NativeCallEncryptionState>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub deafened: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub screen_share_audio_enabled: bool,
 }
 
 impl NativeCallSnapshot {
@@ -386,6 +424,40 @@ pub struct ConnectNativeCallRequest {
     /// iOS only: the name shown in CallKit.
     #[serde(default)]
     pub caller_name: Option<String>,
+    #[serde(default)]
+    pub video: NativeCallVideoPreferences,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeCallVideoEncoding {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bitrate: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulcast: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeCallVideoPreferences {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<NativeCallVideoEncoding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<NativeCallVideoEncoding>,
+}
+
+impl NativeCallVideoPreferences {
+    pub fn is_empty(&self) -> bool {
+        self.camera.is_none() && self.screen.is_none()
+    }
 }
 
 // Token and key material must never land in logs: redact them in `Debug`.
@@ -401,6 +473,7 @@ impl std::fmt::Debug for ConnectNativeCallRequest {
             .field("reconnect_attempts", &self.reconnect_attempts)
             .field("audio_processing", &self.audio_processing)
             .field("caller_name", &self.caller_name)
+            .field("video", &self.video)
             .finish()
     }
 }
@@ -417,10 +490,21 @@ pub struct AudioProcessingOptions {
     pub noise_suppression: bool,
     #[serde(default = "enabled")]
     pub auto_gain_control: bool,
+    #[serde(default = "unity_gain", skip_serializing_if = "is_unity")]
+    pub microphone_gain: f64,
 }
 
 fn enabled() -> bool {
     true
+}
+
+fn unity_gain() -> f64 {
+    1.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_unity(gain: &f64) -> bool {
+    (*gain - 1.0).abs() < f64::EPSILON
 }
 
 impl Default for AudioProcessingOptions {
@@ -429,6 +513,7 @@ impl Default for AudioProcessingOptions {
             echo_cancellation: true,
             noise_suppression: true,
             auto_gain_control: true,
+            microphone_gain: 1.0,
         }
     }
 }
@@ -509,6 +594,15 @@ pub struct SetNativeCallCameraEnabledRequest {
 pub struct SetNativeCallScreenShareEnabledRequest {
     pub call_id: String,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub audio: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetNativeCallDeafenedRequest {
+    pub call_id: String,
+    pub deafened: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -717,6 +811,8 @@ pub struct NativeConnectCallFields<'a> {
     pub audio_processing: AudioProcessingOptions,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caller_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "NativeCallVideoPreferences::is_empty")]
+    pub video: &'a NativeCallVideoPreferences,
 }
 
 // Token and key material must never land in logs: redact them in `Debug`.
@@ -732,6 +828,7 @@ impl std::fmt::Debug for NativeConnectCallFields<'_> {
             .field("reconnect_attempts", &self.reconnect_attempts)
             .field("audio_processing", &self.audio_processing)
             .field("caller_name", &self.caller_name)
+            .field("video", &self.video)
             .finish()
     }
 }
@@ -931,6 +1028,10 @@ mod tests {
             last_error: None,
             local_connection_quality: None,
             subscriber_backends: Vec::new(),
+            local_speaking: false,
+            local_encryption_state: None,
+            deafened: false,
+            screen_share_audio_enabled: false,
         })
         .unwrap();
         assert_eq!(
@@ -961,6 +1062,10 @@ mod tests {
             )),
             local_connection_quality: None,
             subscriber_backends: Vec::new(),
+            local_speaking: false,
+            local_encryption_state: None,
+            deafened: false,
+            screen_share_audio_enabled: false,
         })
         .unwrap();
         assert_eq!(
@@ -1004,6 +1109,8 @@ mod tests {
                     screen_share_audio: None,
                     microphone: None,
                     connection_quality: None,
+                    speaking: false,
+                    encryption_state: None,
                 },
                 NativeCallRemoteParticipant {
                     identity: "@bob:example.org".into(),
@@ -1012,6 +1119,8 @@ mod tests {
                     screen_share_audio: None,
                     microphone: None,
                     connection_quality: None,
+                    speaking: false,
+                    encryption_state: None,
                 },
             ]
         );
@@ -1139,6 +1248,7 @@ mod tests {
             reconnect_attempts: None,
             audio_processing: AudioProcessingOptions::default(),
             caller_name: None,
+            video: &NativeCallVideoPreferences::default(),
         };
         // No E2EE keys: the `encryptionKeys` key is omitted entirely, so
         // natives that predate the field see an unchanged payload.
@@ -1309,8 +1419,20 @@ mod tests {
                     echo_cancellation: false,
                     noise_suppression: false,
                     auto_gain_control: true,
+                    microphone_gain: 1.5,
                 },
                 caller_name: Some("Room A"),
+                video: &NativeCallVideoPreferences {
+                    camera: Some(NativeCallVideoEncoding {
+                        width: Some(1280),
+                        height: Some(720),
+                        frame_rate: Some(30),
+                        max_bitrate: Some(1_700_000),
+                        codec: Some("vp8".into()),
+                        simulcast: Some(true),
+                    }),
+                    screen: None,
+                },
             }),
             serde_json::json!({
                 "callId": "call-1",
@@ -1331,9 +1453,20 @@ mod tests {
                 "audioProcessing": {
                     "echoCancellation": false,
                     "noiseSuppression": false,
-                    "autoGainControl": true
+                    "autoGainControl": true,
+                    "microphoneGain": 1.5
                 },
-                "callerName": "Room A"
+                "callerName": "Room A",
+                "video": {
+                    "camera": {
+                        "width": 1280,
+                        "height": 720,
+                        "frameRate": 30,
+                        "maxBitrate": 1_700_000,
+                        "codec": "vp8",
+                        "simulcast": true
+                    }
+                }
             })
         );
     }
@@ -1366,6 +1499,7 @@ mod tests {
             wire(SetNativeCallScreenShareEnabledRequest {
                 call_id: "call-1".into(),
                 enabled: true,
+                audio: false,
             }),
             wire(SetNativeCallPiPEnabledRequest {
                 call_id: "call-1".into(),
@@ -1377,6 +1511,21 @@ mod tests {
                 serde_json::json!({ "callId": "call-1", "enabled": true })
             );
         }
+        assert_eq!(
+            wire(SetNativeCallScreenShareEnabledRequest {
+                call_id: "call-1".into(),
+                enabled: true,
+                audio: true,
+            }),
+            serde_json::json!({ "callId": "call-1", "enabled": true, "audio": true })
+        );
+        assert_eq!(
+            wire(SetNativeCallDeafenedRequest {
+                call_id: "call-1".into(),
+                deafened: true,
+            }),
+            serde_json::json!({ "callId": "call-1", "deafened": true })
+        );
     }
 
     #[test]
@@ -1575,6 +1724,9 @@ mod tests {
                 system_calls: true,
                 audio_routes: true,
                 push_kit: false,
+                screen_share_audio: true,
+                system_screen_share: false,
+                speaking_detection: false,
             })
             .unwrap(),
             serde_json::json!({
@@ -1589,7 +1741,10 @@ mod tests {
                 "callKit": true,
                 "systemCalls": true,
                 "audioRoutes": true,
-                "pushKit": false
+                "pushKit": false,
+                "screenShareAudio": true,
+                "systemScreenShare": false,
+                "speakingDetection": false
             })
         );
     }

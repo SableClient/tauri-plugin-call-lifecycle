@@ -32,7 +32,17 @@ export type NativeCallCapabilities = {
   systemCalls: boolean;
   audioRoutes: boolean;
   pushKit: boolean;
+  screenShareAudio: boolean;
+  systemScreenShare: boolean;
+  speakingDetection: boolean;
 };
+
+export type NativeCallEncryptionState =
+  | 'ok'
+  | 'missing_key'
+  | 'encryption_failed'
+  | 'decryption_failed'
+  | 'internal_error';
 
 export type NativeCallEncryptionKeyPayload = {
   identity: string;
@@ -53,6 +63,8 @@ export type NativeCallRemoteParticipant = {
   screenShareAudio?: NativeCallRemoteCamera;
   microphone?: NativeCallRemoteCamera;
   connectionQuality?: string;
+  speaking?: boolean;
+  encryptionState?: NativeCallEncryptionState;
 };
 
 export type NativeCallSnapshot = {
@@ -70,6 +82,10 @@ export type NativeCallSnapshot = {
   localConnectionQuality?: string;
   /** Ids of the subscribe-only backends that are currently connected. */
   subscriberBackends?: string[];
+  localSpeaking?: boolean;
+  localEncryptionState?: NativeCallEncryptionState;
+  deafened?: boolean;
+  screenShareAudioEnabled?: boolean;
 };
 
 /** Microphone processing the native capturer applies. Every field defaults to
@@ -78,6 +94,21 @@ export type NativeCallAudioProcessing = {
   echoCancellation?: boolean;
   noiseSuppression?: boolean;
   autoGainControl?: boolean;
+  microphoneGain?: number;
+};
+
+export type NativeCallVideoEncoding = {
+  width?: number;
+  height?: number;
+  frameRate?: number;
+  maxBitrate?: number;
+  codec?: 'vp8' | 'vp9' | 'h264' | 'av1';
+  simulcast?: boolean;
+};
+
+export type NativeCallVideoPreferences = {
+  camera?: NativeCallVideoEncoding;
+  screen?: NativeCallVideoEncoding;
 };
 
 export type ConnectNativeCallRequest = {
@@ -88,6 +119,7 @@ export type ConnectNativeCallRequest = {
   encryptionKeys?: NativeCallEncryptionKeyPayload[];
   audioProcessing?: NativeCallAudioProcessing;
   callerName?: string;
+  video?: NativeCallVideoPreferences;
 };
 
 export type SetNativeCallEncryptionKeyRequest = {
@@ -257,6 +289,7 @@ export const setNativeCallParticipantVolume = (request: {
 export const setNativeCallScreenShareEnabled = (request: {
   callId: string;
   enabled: boolean;
+  audio?: boolean;
 }): Promise<NativeCallSnapshot> =>
   invoke<NativeCallSnapshot>('plugin:livekit-mobile|set_native_call_screen_share_enabled', {
     payload: request,
@@ -267,6 +300,14 @@ export const setNativeCallPiPEnabled = (request: {
   enabled: boolean;
 }): Promise<NativeCallSnapshot> =>
   invoke<NativeCallSnapshot>('plugin:livekit-mobile|set_native_call_pip_enabled', {
+    payload: request,
+  });
+
+export const setNativeCallDeafened = (request: {
+  callId: string;
+  deafened: boolean;
+}): Promise<NativeCallSnapshot> =>
+  invoke<NativeCallSnapshot>('plugin:livekit-mobile|set_native_call_deafened', {
     payload: request,
   });
 

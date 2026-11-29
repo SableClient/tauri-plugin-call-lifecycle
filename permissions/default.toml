@@ -10,6 +10,7 @@ permissions = [
     "allow-set-native-call-participant-volume",
     "allow-set-native-call-screen-share-enabled",
     "allow-set-native-call-pip-enabled",
+    "allow-set-native-call-deafened",
     "allow-switch-native-call-camera",
     "allow-set-native-call-remote-video-overlay",
     "allow-clear-native-call-remote-video-overlay",
