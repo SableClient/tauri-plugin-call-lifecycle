@@ -62,6 +62,7 @@ internal class NativeCallAudioProcessingArgs {
     var echoCancellation: Boolean = true
     var noiseSuppression: Boolean = true
     var autoGainControl: Boolean = true
+    var microphoneGain: Double? = null
 }
 
 @InvokeArg
@@ -98,6 +99,7 @@ internal class SetNativeCallAudioProcessingArgs {
     var echoCancellation: Boolean = true
     var noiseSuppression: Boolean = true
     var autoGainControl: Boolean = true
+    var microphoneGain: Double? = null
 }
 
 @InvokeArg
@@ -434,6 +436,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
             args.microphoneEnabled,
             encryptionKeys,
             audioProcessingOf(args.audioProcessing),
+            microphoneGainOf(args.audioProcessing?.microphoneGain),
             videoPreferencesOf(args.video),
             args.channel,
             invoke,
@@ -507,6 +510,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
                 echoCancellation = args.echoCancellation,
                 autoGainControl = args.autoGainControl,
             ),
+            microphoneGainOf(args.microphoneGain),
             invoke,
         )
     }
@@ -995,6 +999,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
                         pending.args.microphoneEnabled,
                         encryptionKeys,
                         audioProcessingOf(pending.args.audioProcessing),
+                        microphoneGainOf(pending.args.audioProcessing?.microphoneGain),
                         videoPreferencesOf(pending.args.video),
                         pending.args.channel,
                         pending.invoke,

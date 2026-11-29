@@ -18,6 +18,7 @@ import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
 import io.livekit.android.audio.AudioHandler
+import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.audio.ScreenAudioCapturer
@@ -106,6 +107,8 @@ internal class NativeCallController(
     /** Capture processing for this call's microphone; the room is built with it
      * and a later change is applied to the live track. */
     private var audioProcessing = LocalAudioTrackOptions()
+
+    private val microphoneGain = MicrophoneGain()
 
     private var videoPreferences = NativeVideoPreferences()
 
@@ -319,6 +322,7 @@ internal class NativeCallController(
         microphoneEnabled: Boolean,
         encryptionKeys: List<NativeCallKeyMaterial>,
         processing: LocalAudioTrackOptions,
+        gain: Float,
         video: NativeVideoPreferences,
         callChannel: Channel,
         invoke: Invoke,
@@ -328,6 +332,7 @@ internal class NativeCallController(
                 val currentAttempt = ++attempt
                 intentionalDisconnect = false
                 audioProcessing = processing
+                microphoneGain.gain = gain
                 videoPreferences = video
                 participantVolumes.clear()
                 channel = callChannel
@@ -487,13 +492,19 @@ internal class NativeCallController(
     /** Records the processing for later captures and applies it to a live
      * microphone track. `applyOptions` fails on a disposed track, which is the
      * only case that reports a media failure. */
-    fun setAudioProcessing(callId: String, processing: LocalAudioTrackOptions, invoke: Invoke) {
+    fun setAudioProcessing(
+        callId: String,
+        processing: LocalAudioTrackOptions,
+        gain: Float,
+        invoke: Invoke,
+    ) {
         scope.launch {
             if (snapshot.callId != callId) {
                 invoke.resolve(snapshotJson())
                 return@launch
             }
             audioProcessing = processing
+            microphoneGain.gain = gain
             val track =
                 room?.localParticipant
                     ?.getTrackPublication(Track.Source.MICROPHONE)
@@ -1258,6 +1269,7 @@ internal class NativeCallController(
                 eglBase = eglBase,
                 audioOptions = AudioOptions(
                     audioHandler = handler,
+                    audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = microphoneGain),
                     javaAudioDeviceModuleCustomizer = { builder ->
                         builder.setAudioSource(
                             captureAudioSource(
@@ -1615,6 +1627,7 @@ internal class NativeCallController(
     }
 
     private fun teardownRoom() {
+        microphoneGain.gain = 1f
         audioHandler = null
         preferredInputId = null
         screenAudio?.releaseAudioResources()
