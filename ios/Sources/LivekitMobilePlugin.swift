@@ -155,6 +155,16 @@ struct SetScreenShareEnabledArgs: Decodable {
 // `cancelConnect`, `switchCamera` and `clearLocalVideoOverlay` reuse the
 // `{ callId }` payload of `DisconnectArgs`.
 
+/// Viewport-relative CSS rect bounding what an overlay shows.
+struct VideoClipArgs: Decodable {
+  let x: Double
+  let y: Double
+  let width: Double
+  let height: Double
+
+  var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
 struct SetLocalVideoOverlayArgs: Decodable {
   let callId: String
   let x: Double
@@ -162,6 +172,7 @@ struct SetLocalVideoOverlayArgs: Decodable {
   let width: Double
   let height: Double
   let devicePixelRatio: Double
+  let clip: VideoClipArgs?
 }
 
 struct StartSystemCallArgs: Decodable {
@@ -243,6 +254,7 @@ struct SetRemoteVideoOverlayArgs: Decodable {
   /// logical points, which already match CSS pixels, so this must never
   /// scale the rect.
   let devicePixelRatio: Double
+  let clip: VideoClipArgs?
 }
 
 /// Bounded connection-quality vocabulary mirrored from
@@ -750,6 +762,7 @@ final class LivekitMobilePlugin: Plugin {
         trackSid: args.trackId,
         frame: CGRect(x: args.x, y: args.y, width: args.width, height: args.height),
         devicePixelRatio: args.devicePixelRatio,
+        clip: args.clip?.rect,
         invoke: invoke)
     }
   }
@@ -785,6 +798,7 @@ final class LivekitMobilePlugin: Plugin {
         callId: args.callId,
         frame: CGRect(x: args.x, y: args.y, width: args.width, height: args.height),
         devicePixelRatio: args.devicePixelRatio,
+        clip: args.clip?.rect,
         invoke: invoke)
     }
   }

@@ -693,6 +693,36 @@ final class WireContractTests: XCTestCase {
     XCTAssertEqual(args.devicePixelRatio, 3.0)
   }
 
+  func testVideoOverlayArgsDecodeAnOptionalClip() throws {
+    let (withClip, _) = makeInvoke(data: """
+      {
+        "callId": "call-1",
+        "x": 1, "y": 2, "width": 3, "height": 4,
+        "devicePixelRatio": 2.0,
+        "clip": { "x": 5.5, "y": 6, "width": 7, "height": 0 }
+      }
+      """)
+    let clip = try XCTUnwrap(try withClip.parseArgs(SetLocalVideoOverlayArgs.self).clip)
+    XCTAssertEqual(clip.rect, CGRect(x: 5.5, y: 6, width: 7, height: 0))
+
+    let (nullClip, _) = makeInvoke(data: """
+      {
+        "callId": "call-1",
+        "participantIdentity": "@alice:example.org",
+        "trackId": "TR_VC1",
+        "x": 1, "y": 2, "width": 3, "height": 4,
+        "devicePixelRatio": 2.0,
+        "clip": null
+      }
+      """)
+    XCTAssertNil(try nullClip.parseArgs(SetRemoteVideoOverlayArgs.self).clip)
+
+    let (absent, _) = makeInvoke(data: """
+      {"callId": "call-1", "x": 1, "y": 2, "width": 3, "height": 4, "devicePixelRatio": 2.0}
+      """)
+    XCTAssertNil(try absent.parseArgs(SetLocalVideoOverlayArgs.self).clip)
+  }
+
   func testClearRemoteVideoOverlayArgsDecodeOptionalTrack() throws {
     let (one, _) = makeInvoke(data: #"{"callId": "call-1", "trackId": "TR_VC1"}"#)
     XCTAssertEqual(try one.parseArgs(ClearRemoteVideoOverlayArgs.self).trackId, "TR_VC1")
@@ -859,6 +889,63 @@ final class WireContractTests: XCTestCase {
       RoomController.overlayFrame(
         viewportRect: CGRect(x: 0, y: 700, width: 320, height: 180),
         in: webView, container: container))
+  }
+
+  /// The clip is a viewport-relative rect: it is converted through the same
+  /// hierarchy as the slot and reported in the placed view's own coordinates.
+  @MainActor
+  func testOverlayClipBoundsAreLocalToThePlacedView() {
+    let container = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let webView = UIView(frame: CGRect(x: 0, y: 100, width: 390, height: 600))
+    container.addSubview(webView)
+    let placed = CGRect(x: 10, y: 120, width: 200, height: 100)
+
+    XCTAssertEqual(
+      RoomController.overlayClipBounds(
+        CGRect(x: 30, y: 0, width: 500, height: 70), placed: placed,
+        in: webView, container: container),
+      CGRect(x: 20, y: 0, width: 180, height: 50))
+
+    XCTAssertEqual(
+      RoomController.overlayClipBounds(
+        CGRect(x: -500, y: -500, width: 5000, height: 5000), placed: placed,
+        in: webView, container: container),
+      CGRect(x: 0, y: 0, width: 200, height: 100))
+
+    XCTAssertNil(
+      RoomController.overlayClipBounds(
+        CGRect(x: 300, y: 0, width: 50, height: 50), placed: placed,
+        in: webView, container: container))
+    XCTAssertNil(
+      RoomController.overlayClipBounds(
+        CGRect(x: 30, y: 30, width: 0, height: 50), placed: placed,
+        in: webView, container: container))
+  }
+
+  @MainActor
+  func testApplyOverlayClipMasksAndReportsVisibility() {
+    let container = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let webView = UIView(frame: CGRect(x: 0, y: 100, width: 390, height: 600))
+    container.addSubview(webView)
+    let view = UIView(frame: CGRect(x: 10, y: 120, width: 200, height: 100))
+    let placed = view.frame
+
+    XCTAssertTrue(
+      RoomController.applyOverlayClip(
+        CGRect(x: 30, y: 0, width: 500, height: 70), placed: placed, to: view,
+        in: webView, container: container))
+    XCTAssertEqual(view.mask?.frame, CGRect(x: 20, y: 0, width: 180, height: 50))
+
+    XCTAssertFalse(
+      RoomController.applyOverlayClip(
+        CGRect(x: 300, y: 0, width: 50, height: 50), placed: placed, to: view,
+        in: webView, container: container))
+    XCTAssertNil(view.mask)
+
+    XCTAssertTrue(
+      RoomController.applyOverlayClip(
+        nil, placed: placed, to: view, in: webView, container: container))
+    XCTAssertNil(view.mask)
   }
 
   /// Partially off-screen tiles are valid (negative origin allowed), while

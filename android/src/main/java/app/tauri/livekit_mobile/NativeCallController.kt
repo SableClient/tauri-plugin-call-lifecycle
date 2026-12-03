@@ -998,6 +998,7 @@ internal class NativeCallController(
         width: Double,
         height: Double,
         devicePixelRatio: Double,
+        clip: CssClip?,
         invoke: Invoke,
     ) {
         scope.launch {
@@ -1020,6 +1021,7 @@ internal class NativeCallController(
                     width,
                     height,
                     devicePixelRatio,
+                    clip,
                 )
             ) {
                 is OverlayAttachResult.Attached -> invoke.resolve(snapshotJson())
@@ -1053,6 +1055,7 @@ internal class NativeCallController(
         width: Double,
         height: Double,
         devicePixelRatio: Double,
+        clip: CssClip?,
         invoke: Invoke,
     ) {
         scope.launch {
@@ -1066,7 +1069,7 @@ internal class NativeCallController(
                 return@launch
             }
             when (
-                localVideoOverlay.attach(currentRoom, x, y, width, height, devicePixelRatio)
+                localVideoOverlay.attach(currentRoom, x, y, width, height, devicePixelRatio, clip)
             ) {
                 is OverlayAttachResult.Attached -> invoke.resolve(snapshotJson())
                 // The app reports geometry optimistically, possibly before the

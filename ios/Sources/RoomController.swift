@@ -173,6 +173,7 @@ final class RoomController: NSObject {
   private struct RemoteOverlay {
     var selection: OverlaySelection
     let view: VideoView
+    var clipVisible = true
   }
 
   // MARK: Local camera preview overlay state
@@ -180,6 +181,7 @@ final class RoomController: NSObject {
   /// Second non-interactive native renderer for the local camera track.
   /// Independent from the remote overlays; they can coexist on-screen.
   private var localOverlayView: VideoView?
+  private var localClipVisible = true
 
   // MARK: CallKit integration
 
@@ -1298,7 +1300,8 @@ final class RoomController: NSObject {
   /// viewport-relative CSS rect: CSS pixels map 1:1 to iOS logical points, so
   /// it is converted into the webview's superview coordinate space via
   /// `UIView.convert` and clipped to the webview's bounds. `devicePixelRatio`
-  /// is validated but intentionally never applied on iOS.
+  /// is validated but intentionally never applied on iOS. `clip` only masks
+  /// the placed view, and an empty intersection hides it.
   ///
   /// A call for the same track with a new rect only repositions the view. A
   /// missing or replaced track (unpublished/unsubscribed between the snapshot
@@ -1311,6 +1314,7 @@ final class RoomController: NSObject {
     trackSid: String,
     frame: CGRect,
     devicePixelRatio: Double,
+    clip: CGRect?,
     invoke: Invoke
   ) {
     guard callId == requestedCallId, room != nil else {
@@ -1345,6 +1349,11 @@ final class RoomController: NSObject {
     let view = ensureOverlayView(
       for: OverlaySelection(participantIdentity: participantIdentity, trackSid: trackSid),
       above: webView, in: container)
+    let visible = Self.applyOverlayClip(
+      clip, placed: clipped, to: view, in: webView, container: container)
+    if let index = remoteOverlays.firstIndex(where: { $0.view === view }) {
+      remoteOverlays[index].clipVisible = visible
+    }
 
     guard
       let track = remoteVideoTrack(
@@ -1362,7 +1371,7 @@ final class RoomController: NSObject {
     }
     view.layoutMode = Self.overlayLayoutMode(for: track)
     view.frame = clipped
-    view.isHidden = false
+    view.isHidden = !visible
     if #available(iOS 15.0, *) { refreshPiP() }
     invoke.resolve(snapshot())
   }
@@ -1466,7 +1475,7 @@ final class RoomController: NSObject {
         view.track = track
       }
       view.layoutMode = Self.overlayLayoutMode(for: track)
-      view.isHidden = false
+      view.isHidden = !overlay.clipVisible
     }
     if #available(iOS 15.0, *) { refreshPiP() }
   }
@@ -1499,6 +1508,38 @@ final class RoomController: NSObject {
     // `isEmpty` covers null/infinite rects and non-positive dimensions.
     guard !clipped.isNull, !clipped.isEmpty else { return nil }
     return clipped
+  }
+
+  /// The part of the placed overlay that the viewport-relative clip leaves
+  /// visible, in the overlay view's own coordinates. Nil when nothing is left.
+  static func overlayClipBounds(
+    _ clip: CGRect, placed: CGRect, in webView: UIView, container: UIView
+  ) -> CGRect? {
+    let visible = webView.convert(clip, to: container).intersection(placed)
+    guard !visible.isNull, !visible.isEmpty else { return nil }
+    return visible.offsetBy(dx: -placed.minX, dy: -placed.minY)
+  }
+
+  /// Masks the view to the clip, or removes the mask without one. Returns
+  /// whether any of the view stays visible.
+  static func applyOverlayClip(
+    _ clip: CGRect?, placed: CGRect, to view: UIView, in webView: UIView, container: UIView
+  ) -> Bool {
+    guard let clip else {
+      view.mask = nil
+      return true
+    }
+    guard
+      let bounds = overlayClipBounds(clip, placed: placed, in: webView, container: container)
+    else {
+      view.mask = nil
+      return false
+    }
+    let mask = view.mask ?? UIView()
+    mask.backgroundColor = .black
+    mask.frame = bounds
+    view.mask = mask
+    return true
   }
 
   private func remoteVideoTrack(participantIdentity: String, trackSid: String) -> VideoTrack? {
@@ -1542,6 +1583,7 @@ final class RoomController: NSObject {
     callId requestedCallId: String,
     frame: CGRect,
     devicePixelRatio: Double,
+    clip: CGRect?,
     invoke: Invoke
   ) {
     guard callId == requestedCallId, let room else {
@@ -1568,6 +1610,8 @@ final class RoomController: NSObject {
     }
 
     let view = ensureLocalOverlayView(in: container)
+    localClipVisible = Self.applyOverlayClip(
+      clip, placed: clipped, to: view, in: webView, container: container)
 
     guard
       let publication = Self.cameraPublication(in: room),
@@ -1582,7 +1626,7 @@ final class RoomController: NSObject {
       view.track = track
     }
     view.frame = clipped
-    view.isHidden = false
+    view.isHidden = !localClipVisible
     invoke.resolve(snapshot())
   }
 
@@ -1629,6 +1673,7 @@ final class RoomController: NSObject {
     view.isHidden = true
     view.removeFromSuperview()
     localOverlayView = nil
+    localClipVisible = true
   }
 
   /// Re-resolves the local camera track after track lifecycle events:
@@ -1646,7 +1691,7 @@ final class RoomController: NSObject {
     if view.track !== track {
       view.track = track
     }
-    view.isHidden = false
+    view.isHidden = !localClipVisible
   }
 
   /// Silent teardown for plugin deinit; bumps the attempt identity so

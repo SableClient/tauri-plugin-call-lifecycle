@@ -130,6 +130,18 @@ export type SetNativeCallEncryptionKeyRequest = {
 };
 
 /**
+ * Viewport-relative CSS rect that bounds what a native video view shows. The
+ * view keeps the size and position of its slot, only the part inside the clip
+ * stays visible, and an empty intersection hides the view.
+ */
+export type NativeCallVideoClip = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+/**
  * Pins a native-rendered view of one remote video track over a DOM tile. `x`,
  * `y`, `width`, `height` are the tile's viewport-relative CSS rect; the
  * native side maps them into view coordinates. Each track gets its own view;
@@ -144,6 +156,7 @@ export type SetNativeCallRemoteVideoOverlayRequest = {
   width: number;
   height: number;
   devicePixelRatio: number;
+  clip?: NativeCallVideoClip | null;
 };
 
 export type ClearNativeCallRemoteVideoOverlayRequest = {
@@ -158,6 +171,7 @@ export type SetNativeCallLocalVideoOverlayRequest = {
   width: number;
   height: number;
   devicePixelRatio: number;
+  clip?: NativeCallVideoClip | null;
 };
 
 export type ClearNativeCallLocalVideoOverlayRequest = {

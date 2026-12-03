@@ -19,6 +19,7 @@ internal class RemoteVideoOverlays(
         width: Double,
         height: Double,
         devicePixelRatio: Double,
+        clip: CssClip?,
     ): OverlayAttachResult {
         val tile = synchronized(tiles) {
             tiles.getOrPut(trackSid) { RemoteVideoOverlay(webViewProvider) }
@@ -32,6 +33,7 @@ internal class RemoteVideoOverlays(
             width,
             height,
             devicePixelRatio,
+            clip,
         )
     }
 

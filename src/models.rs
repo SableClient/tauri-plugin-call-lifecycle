@@ -618,6 +618,16 @@ pub struct SwitchNativeCallCameraRequest {
     pub call_id: String,
 }
 
+/// Viewport-relative CSS rect that bounds what a video overlay shows.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeCallVideoClip {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetNativeCallRemoteVideoOverlayRequest {
@@ -629,6 +639,8 @@ pub struct SetNativeCallRemoteVideoOverlayRequest {
     pub width: f64,
     pub height: f64,
     pub device_pixel_ratio: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<NativeCallVideoClip>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -648,6 +660,8 @@ pub struct SetNativeCallLocalVideoOverlayRequest {
     pub width: f64,
     pub height: f64,
     pub device_pixel_ratio: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<NativeCallVideoClip>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1353,6 +1367,7 @@ mod tests {
                 width: 320.0,
                 height: 180.0,
                 device_pixel_ratio: 2.0,
+                clip: None,
             })
             .unwrap(),
             serde_json::json!({
@@ -1374,6 +1389,7 @@ mod tests {
                 width: 320.0,
                 height: 180.0,
                 device_pixel_ratio: 2.0,
+                clip: None,
             })
             .unwrap(),
             serde_json::json!({
@@ -1662,6 +1678,7 @@ mod tests {
                 width: 320.0,
                 height: 180.5,
                 device_pixel_ratio: 3.0,
+                clip: None,
             }),
             serde_json::json!({
                 "callId": "call-1",
@@ -1696,6 +1713,7 @@ mod tests {
                 width: 320.0,
                 height: 180.5,
                 device_pixel_ratio: 3.0,
+                clip: None,
             }),
             serde_json::json!({
                 "callId": "call-1",
@@ -1706,6 +1724,62 @@ mod tests {
                 "devicePixelRatio": 3.0
             })
         );
+    }
+
+    #[test]
+    fn native_video_overlay_clip_round_trips_and_defaults_to_absent() {
+        let clip = NativeCallVideoClip {
+            x: 4.0,
+            y: 8.5,
+            width: 100.0,
+            height: 0.0,
+        };
+        assert_eq!(
+            wire(SetNativeCallLocalVideoOverlayRequest {
+                call_id: "call-1".into(),
+                x: 1.0,
+                y: 2.0,
+                width: 3.0,
+                height: 4.0,
+                device_pixel_ratio: 2.0,
+                clip: Some(clip.clone()),
+            }),
+            serde_json::json!({
+                "callId": "call-1",
+                "x": 1.0,
+                "y": 2.0,
+                "width": 3.0,
+                "height": 4.0,
+                "devicePixelRatio": 2.0,
+                "clip": { "x": 4.0, "y": 8.5, "width": 100.0, "height": 0.0 }
+            })
+        );
+        let remote: SetNativeCallRemoteVideoOverlayRequest =
+            serde_json::from_value(serde_json::json!({
+                "callId": "call-1",
+                "participantIdentity": "@alice:example.org",
+                "trackId": "TR_abcdef",
+                "x": 1.0,
+                "y": 2.0,
+                "width": 3.0,
+                "height": 4.0,
+                "devicePixelRatio": 2.0,
+                "clip": { "x": 4.0, "y": 8.5, "width": 100.0, "height": 0.0 }
+            }))
+            .unwrap();
+        assert_eq!(remote.clip.unwrap().y, 8.5);
+        let without: SetNativeCallLocalVideoOverlayRequest =
+            serde_json::from_value(serde_json::json!({
+                "callId": "call-1",
+                "x": 1.0,
+                "y": 2.0,
+                "width": 3.0,
+                "height": 4.0,
+                "devicePixelRatio": 2.0,
+                "clip": null
+            }))
+            .unwrap();
+        assert!(without.clip.is_none());
     }
 
     #[test]

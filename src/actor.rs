@@ -224,6 +224,16 @@ fn call_id_is_valid(call_id: &str) -> bool {
 }
 
 #[cfg(any(mobile, test))]
+fn video_clip_is_valid(clip: &crate::models::NativeCallVideoClip) -> bool {
+    clip.x.is_finite()
+        && clip.y.is_finite()
+        && clip.width.is_finite()
+        && clip.width >= 0.0
+        && clip.height.is_finite()
+        && clip.height >= 0.0
+}
+
+#[cfg(any(mobile, test))]
 fn remote_video_overlay_request_is_valid(request: &SetNativeCallRemoteVideoOverlayRequest) -> bool {
     call_id_is_valid(&request.call_id)
         && !request.participant_identity.trim().is_empty()
@@ -236,6 +246,7 @@ fn remote_video_overlay_request_is_valid(request: &SetNativeCallRemoteVideoOverl
         && request.height > 0.0
         && request.device_pixel_ratio.is_finite()
         && request.device_pixel_ratio > 0.0
+        && request.clip.as_ref().is_none_or(video_clip_is_valid)
 }
 
 #[cfg(any(mobile, test))]
@@ -260,6 +271,7 @@ fn local_video_overlay_request_is_valid(request: &SetNativeCallLocalVideoOverlay
         && request.height > 0.0
         && request.device_pixel_ratio.is_finite()
         && request.device_pixel_ratio > 0.0
+        && request.clip.as_ref().is_none_or(video_clip_is_valid)
 }
 
 #[cfg(mobile)]
@@ -662,9 +674,18 @@ mod tests {
     };
     use crate::models::{
         ClearNativeCallRemoteVideoOverlayRequest, ConnectNativeCallRequest, EncryptionKey,
-        NativeCallBackend, ReconcileNativeCallBackendsRequest,
+        NativeCallBackend, NativeCallVideoClip, ReconcileNativeCallBackendsRequest,
         SetNativeCallLocalVideoOverlayRequest, SetNativeCallRemoteVideoOverlayRequest,
     };
+
+    fn clip(x: f64, y: f64, width: f64, height: f64) -> NativeCallVideoClip {
+        NativeCallVideoClip {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
 
     fn connect_request(call_id: &str) -> ConnectNativeCallRequest {
         ConnectNativeCallRequest {
@@ -796,6 +817,7 @@ mod tests {
             width: 320.0,
             height: 180.0,
             device_pixel_ratio: 2.0,
+            clip: None,
         };
         assert!(remote_video_overlay_request_is_valid(&request));
 
@@ -816,6 +838,22 @@ mod tests {
         let mut invalid_dpr = request.clone();
         invalid_dpr.device_pixel_ratio = 0.0;
         assert!(!remote_video_overlay_request_is_valid(&invalid_dpr));
+        for invalid in [f64::NAN, f64::INFINITY, -1.0] {
+            let mut invalid_clip = request.clone();
+            invalid_clip.clip = Some(clip(0.0, 0.0, invalid, 10.0));
+            assert!(!remote_video_overlay_request_is_valid(&invalid_clip));
+            invalid_clip.clip = Some(clip(0.0, 0.0, 10.0, invalid));
+            assert!(!remote_video_overlay_request_is_valid(&invalid_clip));
+        }
+        let mut invalid_clip_x = request.clone();
+        invalid_clip_x.clip = Some(clip(f64::NAN, 0.0, 10.0, 10.0));
+        assert!(!remote_video_overlay_request_is_valid(&invalid_clip_x));
+        let mut invalid_clip_y = request.clone();
+        invalid_clip_y.clip = Some(clip(0.0, f64::INFINITY, 10.0, 10.0));
+        assert!(!remote_video_overlay_request_is_valid(&invalid_clip_y));
+        let mut empty_clip = request.clone();
+        empty_clip.clip = Some(clip(-40.0, 5.0, 0.0, 0.0));
+        assert!(remote_video_overlay_request_is_valid(&empty_clip));
         let mut blank_track = request;
         blank_track.track_id = " ".into();
         assert!(!remote_video_overlay_request_is_valid(&blank_track));
@@ -853,6 +891,7 @@ mod tests {
             width: 320.0,
             height: 180.0,
             device_pixel_ratio: 2.0,
+            clip: None,
         };
         assert!(local_video_overlay_request_is_valid(&request));
 
@@ -870,6 +909,19 @@ mod tests {
         let mut invalid_dpr = request.clone();
         invalid_dpr.device_pixel_ratio = 0.0;
         assert!(!local_video_overlay_request_is_valid(&invalid_dpr));
+        for invalid in [f64::NAN, f64::INFINITY, -1.0] {
+            let mut invalid_clip = request.clone();
+            invalid_clip.clip = Some(clip(0.0, 0.0, invalid, 10.0));
+            assert!(!local_video_overlay_request_is_valid(&invalid_clip));
+            invalid_clip.clip = Some(clip(0.0, 0.0, 10.0, invalid));
+            assert!(!local_video_overlay_request_is_valid(&invalid_clip));
+        }
+        let mut invalid_clip_x = request.clone();
+        invalid_clip_x.clip = Some(clip(f64::NAN, 0.0, 10.0, 10.0));
+        assert!(!local_video_overlay_request_is_valid(&invalid_clip_x));
+        let mut empty_clip = request.clone();
+        empty_clip.clip = Some(clip(-40.0, 5.0, 0.0, 0.0));
+        assert!(local_video_overlay_request_is_valid(&empty_clip));
         let mut blank_call = request;
         blank_call.call_id = " ".into();
         assert!(!local_video_overlay_request_is_valid(&blank_call));

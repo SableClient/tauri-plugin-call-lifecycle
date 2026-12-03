@@ -169,6 +169,16 @@ internal class SetNativeCallPiPEnabledArgs {
 }
 
 @InvokeArg
+internal class NativeCallVideoClipArgs {
+    var x: Double = 0.0
+    var y: Double = 0.0
+    var width: Double = 0.0
+    var height: Double = 0.0
+
+    fun toClip() = CssClip(x, y, width, height)
+}
+
+@InvokeArg
 internal class SetNativeCallRemoteVideoOverlayArgs {
     var callId: String = ""
     var participantIdentity: String = ""
@@ -178,6 +188,7 @@ internal class SetNativeCallRemoteVideoOverlayArgs {
     var width: Double = 0.0
     var height: Double = 0.0
     var devicePixelRatio: Double = 0.0
+    var clip: NativeCallVideoClipArgs? = null
 }
 
 @InvokeArg
@@ -194,6 +205,7 @@ internal class SetNativeCallLocalVideoOverlayArgs {
     var width: Double = 0.0
     var height: Double = 0.0
     var devicePixelRatio: Double = 0.0
+    var clip: NativeCallVideoClipArgs? = null
 }
 
 // ── System-call (Telecom/CallKit) command argument classes ──
@@ -712,6 +724,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
             args.width,
             args.height,
             args.devicePixelRatio,
+            args.clip?.toClip(),
             invoke,
         )
     }
@@ -744,6 +757,7 @@ class LivekitMobilePlugin(private val activity: Activity) : Plugin(activity) {
             args.width,
             args.height,
             args.devicePixelRatio,
+            args.clip?.toClip(),
             invoke,
         )
     }

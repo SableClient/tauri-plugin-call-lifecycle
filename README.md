@@ -237,6 +237,8 @@ if (capabilities.nativeVideoOverlay) {
     width: 320,
     height: 180,
     devicePixelRatio: window.devicePixelRatio,
+    // Optional: only this viewport-relative CSS rect of the view stays visible.
+    clip: { x: 0, y: 0, width: 320, height: 90 },
   });
 }
 

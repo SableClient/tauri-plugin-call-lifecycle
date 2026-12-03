@@ -45,6 +45,8 @@ internal class LocalVideoOverlay(
      * is stacked above the remote tile and would sit on top of it there. */
     @Volatile private var hidden = false
 
+    @Volatile private var clipVisible = true
+
     /**
      * Attaches the local camera track to the overlay. The same track only
      * re-lays the view; a replaced track moves the sink over. An unpublished
@@ -59,8 +61,9 @@ internal class LocalVideoOverlay(
         width: Double,
         height: Double,
         devicePixelRatio: Double,
+        clip: CssClip?,
     ): OverlayAttachResult {
-        val spec = OverlaySpec(x, y, width, height, devicePixelRatio)
+        val spec = OverlaySpec(x, y, width, height, devicePixelRatio, clip)
         val track = resolveCameraTrack(room)
         if (track == null) {
             selectedSpec = spec
@@ -102,7 +105,7 @@ internal class LocalVideoOverlay(
                             track.addRenderer(view)
                         }
                         applyMirror(view, track)
-                        place(view, webView, parent, rect)
+                        place(view, webView, parent, rect, spec)
 
                         if (generation != capturedGeneration) {
                             // The marshal timed out / a teardown landed while
@@ -142,7 +145,15 @@ internal class LocalVideoOverlay(
         if (view == null) {
             // Nothing to detach; reattach from scratch once the track exists.
             if (room != null && resolved != null) {
-                attach(room, spec.x, spec.y, spec.width, spec.height, spec.devicePixelRatio)
+                attach(
+                    room,
+                    spec.x,
+                    spec.y,
+                    spec.width,
+                    spec.height,
+                    spec.devicePixelRatio,
+                    spec.clip,
+                )
             }
             return
         }
@@ -181,7 +192,7 @@ internal class LocalVideoOverlay(
                                 )
                             // A degenerate viewport keeps the tile hidden; the
                             // sink stays bound so video resumes after layout.
-                            if (rect != null) place(view, webView, parent, rect)
+                            if (rect != null) place(view, webView, parent, rect, spec)
                         }
                         true
                     }
@@ -204,6 +215,7 @@ internal class LocalVideoOverlay(
         attachedTrack = null
         selectedSpec = null
         hidden = false
+        clipVisible = true
         if (view == null) return
         runCatching {
                 onMainThread {
@@ -229,6 +241,7 @@ internal class LocalVideoOverlay(
         webView: WebView,
         parent: ViewGroup,
         rect: OverlayRect,
+        spec: OverlaySpec,
     ) {
         applyOverlaySize(view, rect.width, rect.height)
         if (view.parent !== parent) {
@@ -239,7 +252,8 @@ internal class LocalVideoOverlay(
         // WebView's parent, so translate by the parent-relative origin.
         // Translations survive parent re-layouts.
         translateOverlay(view, webView, parent, rect)
-        view.visibility = if (hidden) View.GONE else View.VISIBLE
+        clipVisible = applyOverlayClip(view, rect, spec.clip, spec.devicePixelRatio)
+        view.visibility = if (hidden || !clipVisible) View.GONE else View.VISIBLE
     }
 
     /**
@@ -257,7 +271,7 @@ internal class LocalVideoOverlay(
                     if (renderer !== view) return@onMainThread
                     // A detached tile is already GONE and must stay that way.
                     if (attachedTrack == null) return@onMainThread
-                    view.visibility = if (hidden) View.GONE else View.VISIBLE
+                    view.visibility = if (hidden || !clipVisible) View.GONE else View.VISIBLE
                 }
             }
             .isSuccess

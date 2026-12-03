@@ -140,4 +140,63 @@ class RemoteVideoOverlayGeometryTest {
         val slot = OverlaySpec(0.0, 0.0, 100.0, 50.0, 1.0)
         assertEquals(slot, letterboxSpec(slot, 0, 0))
     }
+
+    @Test
+    fun `a clip inside the placed view becomes view local bounds`() {
+        // The view sits at physical (20, 40); the clip spans CSS (15, 30)-(55, 50).
+        assertEquals(
+            OverlayRect(left = 10, top = 20, width = 80, height = 40),
+            overlayClipBounds(
+                OverlayRect(20, 40, 200, 100),
+                CssClip(15.0, 30.0, 40.0, 20.0),
+                2.0,
+            ),
+        )
+    }
+
+    @Test
+    fun `a clip larger than the view leaves it whole`() {
+        assertEquals(
+            OverlayRect(left = 0, top = 0, width = 200, height = 100),
+            overlayClipBounds(
+                OverlayRect(20, 40, 200, 100),
+                CssClip(-500.0, -500.0, 5000.0, 5000.0),
+                2.0,
+            ),
+        )
+    }
+
+    @Test
+    fun `a clip cutting one edge keeps the rest of the view`() {
+        assertEquals(
+            OverlayRect(left = 0, top = 0, width = 60, height = 100),
+            overlayClipBounds(
+                OverlayRect(20, 40, 200, 100),
+                CssClip(0.0, 0.0, 40.0, 500.0),
+                2.0,
+            ),
+        )
+    }
+
+    @Test
+    fun `clip edges convert covering the pixels they touch`() {
+        // 10.5 * 1.5 = 15.75 floors to 15, (10.5 + 10) * 1.5 = 30.75 ceils to 31.
+        assertEquals(
+            OverlayRect(left = 5, top = 0, width = 16, height = 10),
+            overlayClipBounds(
+                OverlayRect(10, 0, 100, 10),
+                CssClip(10.5, 0.0, 10.0, 100.0),
+                1.5,
+            ),
+        )
+    }
+
+    @Test
+    fun `a clip with no overlap or no area leaves nothing`() {
+        val placed = OverlayRect(20, 40, 200, 100)
+        assertNull(overlayClipBounds(placed, CssClip(500.0, 0.0, 10.0, 10.0), 2.0))
+        assertNull(overlayClipBounds(placed, CssClip(0.0, 0.0, 10.0, 20.0), 2.0))
+        assertNull(overlayClipBounds(placed, CssClip(50.0, 50.0, 0.0, 30.0), 2.0))
+        assertNull(overlayClipBounds(placed, CssClip(50.0, 50.0, 30.0, 0.0), 2.0))
+    }
 }

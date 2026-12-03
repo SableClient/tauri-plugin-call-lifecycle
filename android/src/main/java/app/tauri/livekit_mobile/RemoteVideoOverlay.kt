@@ -1,5 +1,6 @@
 package app.tauri.livekit_mobile
 
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -58,6 +59,14 @@ internal data class OverlayRect(
     val height: Int,
 )
 
+/** Viewport-relative CSS rect bounding what an overlay shows. */
+internal data class CssClip(
+    val x: Double,
+    val y: Double,
+    val width: Double,
+    val height: Double,
+)
+
 /** Raw overlay request kept for later rebinding while a track is detached. */
 internal data class OverlaySpec(
     val x: Double,
@@ -65,7 +74,49 @@ internal data class OverlaySpec(
     val width: Double,
     val height: Double,
     val devicePixelRatio: Double,
+    val clip: CssClip? = null,
 )
+
+/**
+ * The part of a placed overlay that the clip leaves visible, in the view's own
+ * coordinates (the space `View.clipBounds` uses). Edges convert with floor/ceil
+ * after the intersection so any pixel it touches stays visible. Returns null
+ * when nothing is left.
+ */
+internal fun overlayClipBounds(
+    placed: OverlayRect,
+    clip: CssClip,
+    devicePixelRatio: Double,
+): OverlayRect? {
+    val left = maxOf(clip.x * devicePixelRatio, placed.left.toDouble())
+    val top = maxOf(clip.y * devicePixelRatio, placed.top.toDouble())
+    val right =
+        minOf((clip.x + clip.width) * devicePixelRatio, (placed.left + placed.width).toDouble())
+    val bottom =
+        minOf((clip.y + clip.height) * devicePixelRatio, (placed.top + placed.height).toDouble())
+    if (!(right > left) || !(bottom > top)) return null
+    val leftInt = floor(left).toInt()
+    val topInt = floor(top).toInt()
+    return OverlayRect(
+        left = leftInt - placed.left,
+        top = topInt - placed.top,
+        width = ceil(right).toInt() - leftInt,
+        height = ceil(bottom).toInt() - topInt,
+    )
+}
+
+/** Restricts the view to the clip and reports whether any of it stays visible. */
+internal fun applyOverlayClip(
+    view: View,
+    placed: OverlayRect,
+    clip: CssClip?,
+    devicePixelRatio: Double,
+): Boolean {
+    val bounds = clip?.let { overlayClipBounds(placed, it, devicePixelRatio) }
+    view.clipBounds =
+        bounds?.let { Rect(it.left, it.top, it.left + it.width, it.top + it.height) }
+    return clip == null || bounds != null
+}
 
 /**
  * Shrinks a slot to the largest centred box with the frame's aspect ratio.
@@ -243,8 +294,9 @@ internal class RemoteVideoOverlay(
         width: Double,
         height: Double,
         devicePixelRatio: Double,
+        clip: CssClip?,
     ): OverlayAttachResult {
-        val spec = OverlaySpec(x, y, width, height, devicePixelRatio)
+        val spec = OverlaySpec(x, y, width, height, devicePixelRatio, clip)
         val room = owningRoom(rooms, participantIdentity, trackSid)
         val track = room?.let { resolveSubscribedVideoTrack(it, participantIdentity, trackSid) }
         if (room == null || track == null) {
@@ -298,7 +350,7 @@ internal class RemoteVideoOverlay(
                             applyScalingType(view, room, participantIdentity, trackSid)
                         }
 
-                        place(view, webView, parent, slotRect(view, webView, spec) ?: rect)
+                        place(view, webView, parent, slotRect(view, webView, spec) ?: rect, spec)
 
                         if (generation != capturedGeneration) {
                             // The marshal timed out / a teardown landed while
@@ -346,7 +398,7 @@ internal class RemoteVideoOverlay(
             // Nothing to detach; reattach from scratch once the track exists.
             if (room != null && resolved != null) {
                 attach(rooms, identity, trackSid, spec.x, spec.y, spec.width, spec.height,
-                    spec.devicePixelRatio)
+                    spec.devicePixelRatio, spec.clip)
             }
             return
         }
@@ -384,7 +436,7 @@ internal class RemoteVideoOverlay(
                             val rect = slotRect(view, webView, spec)
                             // A degenerate viewport keeps the tile hidden; the
                             // sink stays bound so video resumes after layout.
-                            if (rect != null) place(view, webView, parent, rect)
+                            if (rect != null) place(view, webView, parent, rect, spec)
                         }
                         true
                     }
@@ -464,7 +516,7 @@ internal class RemoteVideoOverlay(
         val webView = webViewProvider() ?: return
         val parent = webView.parent as? ViewGroup ?: return
         val spec = selectedSpec ?: return
-        place(view, webView, parent, slotRect(view, webView, spec))
+        place(view, webView, parent, slotRect(view, webView, spec), spec)
     }
 
     /** The spec's physical rect, letterboxed to the frame for a screen share. */
@@ -498,6 +550,7 @@ internal class RemoteVideoOverlay(
         webView: WebView,
         parent: ViewGroup,
         rect: OverlayRect?,
+        spec: OverlaySpec,
     ) {
         val placed =
             if (fullWindow) {
@@ -518,8 +571,16 @@ internal class RemoteVideoOverlay(
         // WebView's parent, so translate by the parent-relative origin.
         // Translations survive parent re-layouts.
         translateOverlay(view, webView, parent, placed)
-        view.visibility = View.VISIBLE
-        notifyVisibilityAfterLayout(view)
+        // The takeover covers the host window, whatever the tile's clip was.
+        val visible =
+            applyOverlayClip(
+                view,
+                placed,
+                if (fullWindow) null else spec.clip,
+                spec.devicePixelRatio,
+            )
+        view.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) notifyVisibilityAfterLayout(view)
     }
 
     /**
